@@ -359,6 +359,9 @@ def extract_memories(user_input: str, response: str = "") -> list[dict[str, Any]
     for pattern, memory_type, template, importance, confidence in patterns:
         for match in re.finditer(pattern, text, flags=re.IGNORECASE):
             value = _clean_fragment(match.group(1))
+            # Skip interrogative fragments ("which", "what", "యావ", "ఏమి") from regex fallback
+            if value.lower() in {"what", "which", "who", "where", "when", "how", "యవ", "యావ", "యెవరు", "ఏమి", "ఏది", "ಯಾವ", "ಏನು", "ಹೇಗೆ", "ಎಲ್ಲಿ"}:
+                continue
             item = _candidate(memory_type, template.format(value), importance, confidence)
             if item:
                 candidates.append(item)
@@ -440,12 +443,19 @@ def _update_user_model(memory: dict[str, Any]) -> None:
     memory["user_model"] = model
 
 
-def update_memory(memory: dict[str, Any], user: str, response: str, awareness_dict: Optional[dict] = None) -> None:
+def update_memory(
+    memory: dict[str, Any],
+    user: str,
+    response: str,
+    awareness_dict: Optional[dict] = None,
+    validated_candidates: Optional[list[dict[str, Any]]] = None,
+) -> None:
     memory = normalize_memory(memory)
     memory["conversation_history"].append({"user": user, "saki": response})
     memory["conversation_history"] = memory["conversation_history"][-settings.MAX_MEMORY:]
 
-    for candidate in extract_memories(user, response):
+    candidates = validated_candidates if validated_candidates is not None else extract_memories(user, response)
+    for candidate in candidates:
         _upsert_memory(memory, candidate)
 
     memory["memories"] = sorted(
@@ -460,6 +470,17 @@ def update_memory(memory: dict[str, Any], user: str, response: str, awareness_di
 
     _update_user_model(memory)
     save_memory(memory)
+
+
+def delete_legacy_memory_item(item_id: str) -> bool:
+    """Deletes a memory item by id from data/memory.json cleanly."""
+    mem = load_memory()
+    before = len(mem.get("memories", []))
+    mem["memories"] = [m for m in mem.get("memories", []) if m.get("id") != item_id]
+    if len(mem["memories"]) == before:
+        return False
+    save_memory(mem)
+    return True
 
 
 def retrieve_project_memories(memory: dict[str, Any], project_name: str) -> list[dict[str, Any]]:

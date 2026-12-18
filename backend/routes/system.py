@@ -8,6 +8,7 @@ from backend.core.config import settings
 from backend.services.model_manager import model_manager
 from backend.services.resource_manager import resource_manager, ResourceState
 from backend.services.memory_service import load_memory
+from backend.services.providers import provider_manager
 
 router = APIRouter()
 
@@ -103,7 +104,8 @@ def get_brain_status():
         "loaded_models_count": resources.get("loaded_models_count", 0),
         "active_components": resource_matrix.get("active_components", []),
         "awareness": awareness,
-        "cognitive_state": cognitive
+        "cognitive_state": cognitive,
+        "provider_status": provider_manager.get_status(),
     }
 
 
@@ -253,3 +255,48 @@ def state_stream(conversation_id: Optional[str] = None):
             event_manager.unsubscribe_sync(q, conversation_id)
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+# -------------------------
+# PROVIDER ORCHESTRATION & TELEMETRY (Phase 1)
+# -------------------------
+from backend.services.providers import provider_manager
+
+
+@router.get("/system/providers")
+def get_providers_telemetry():
+    """
+    Returns live health, circuit-breaker states, active provider,
+    and historical request counts across local (Ollama) and cloud (Gemini) providers.
+    Never exposes raw API keys.
+    """
+    status = provider_manager.get_status()
+    config_validation = settings.validate_config()
+    return {
+        "status": "ok",
+        "validation": config_validation,
+        "telemetry": status
+    }
+
+
+@router.post("/system/providers/switch")
+def switch_primary_provider(payload: Dict[str, Any] = Body(...)):
+    """
+    Dynamically switches the active primary inference provider (e.g. 'ollama' <-> 'gemini').
+    """
+    new_primary = payload.get("primary")
+    if not new_primary:
+        return {"success": False, "error": "Missing 'primary' field in payload."}
+
+    success = provider_manager.set_primary_provider(new_primary)
+    if not success:
+        return {
+            "success": False,
+            "error": f"Unknown provider '{new_primary}'. Available: ['ollama', 'gemini']"
+        }
+
+    return {
+        "success": True,
+        "primary_provider": provider_manager.primary_provider_name,
+        "message": f"Primary provider switched to '{provider_manager.primary_provider_name}'."
+    }

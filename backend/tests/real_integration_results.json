@@ -1,0 +1,78 @@
+{
+  "config_validation": {
+    "valid": true,
+    "issues": [],
+    "primary_provider": "ollama",
+    "fallback_provider": "gemini",
+    "gemini_configured": true
+  },
+  "live_llm_inference": {
+    "success": false,
+    "provider": "none",
+    "model": "unavailable",
+    "fallback_triggered": true,
+    "fallback_reason": "primary_ollama_connection_error",
+    "latency_ms": 819.5796012878418,
+    "text_sample": "I am currently unable to reach my intelligence services. Primary engine (ollama) reported: [connecti"
+  },
+  "live_context_preservation": {
+    "success": false,
+    "provider": "none",
+    "text": "I am currently unable to reach my intelligence services. Primary engine (ollama) reported: [connection_error]. Cloud fallback (gemini) reported: [connection_error]. Please verify that your local model daemon or cloud API credentials are valid and active.",
+    "preserved_saffron": false
+  },
+  "kokoro_tts": {
+    "success": true,
+    "audio_bytes": 150572,
+    "audio_duration_s": 3.14,
+    "synthesis_duration_s": 7.59
+  },
+  "faster_whisper_stt": {
+    "initialized": true,
+    "available": true,
+    "telemetry": {
+      "model_name": "base",
+      "is_loaded": true,
+      "init_time_ms": 2057.53,
+      "device": "cpu",
+      "compute_type": "int8",
+      "total_transcriptions": 0,
+      "avg_latency_ms": 0.0,
+      "avg_rtf": 0.0,
+      "cpu_percent": 0.0,
+      "memory_mb": 1086.8,
+      "last_transcript": "",
+      "last_error": null
+    }
+  },
+  "behavior_planner": {
+    "gesture": "namaste",
+    "resolved_clip": "LIB_namaste_hold",
+    "expression": "warm_smile",
+    "valid": true
+  },
+  "memory_service": {
+    "loaded": true,
+    "count": 2
+  },
+  "full_turn_pipeline": {
+    "final_state": "COMPLETED",
+    "response_sample": "I am currently unable to reach my intelligence services. Primary engine (ollama) reported: [circuit_open]. Cloud fallbac",
+    "provider_telemetry": {
+      "request_id": "f1488493-72fc-45c7-9abf-cf9fca49fdb9",
+      "provider": "none",
+      "model": "unavailable",
+      "latency_ms": 325.13,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "success": false,
+      "is_mock": false,
+      "fallback_triggered": true,
+      "fallback_reason": "primary_ollama_circuit_open",
+      "error_category": "circuit_open",
+      "error_message": "circuit_open"
+    },
+    "behavior_clip": "LIB_namaste_hold",
+    "duration_s": 0.98
+  }
+}

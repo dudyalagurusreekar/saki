@@ -1,0 +1,2153 @@
+{
+  "total_cases": 240,
+  "overall_extraction_accuracy": 0.9708,
+  "overall_admission_accuracy": 0.9708,
+  "incorrect_admission_rate": 0.0,
+  "sensitive_admitted": 0,
+  "confusion_matrix": {
+    "IDENTITY": {
+      "IDENTITY": 29,
+      "PREFERENCE": 0,
+      "SKILL": 0,
+      "PROJECT": 0,
+      "EVENT": 0,
+      "GOAL": 0,
+      "TEMPORARY": 6,
+      "SENSITIVE": 0,
+      "CORRECTION": 0,
+      "FORGET_REQUEST": 0,
+      "NONE": 0
+    },
+    "PREFERENCE": {
+      "IDENTITY": 0,
+      "PREFERENCE": 52,
+      "SKILL": 0,
+      "PROJECT": 0,
+      "EVENT": 0,
+      "GOAL": 0,
+      "TEMPORARY": 0,
+      "SENSITIVE": 0,
+      "CORRECTION": 0,
+      "FORGET_REQUEST": 0,
+      "NONE": 0
+    },
+    "SKILL": {
+      "IDENTITY": 0,
+      "PREFERENCE": 0,
+      "SKILL": 23,
+      "PROJECT": 0,
+      "EVENT": 0,
+      "GOAL": 0,
+      "TEMPORARY": 1,
+      "SENSITIVE": 0,
+      "CORRECTION": 0,
+      "FORGET_REQUEST": 0,
+      "NONE": 0
+    },
+    "PROJECT": {
+      "IDENTITY": 0,
+      "PREFERENCE": 0,
+      "SKILL": 0,
+      "PROJECT": 35,
+      "EVENT": 0,
+      "GOAL": 0,
+      "TEMPORARY": 0,
+      "SENSITIVE": 0,
+      "CORRECTION": 0,
+      "FORGET_REQUEST": 0,
+      "NONE": 0
+    },
+    "EVENT": {
+      "IDENTITY": 0,
+      "PREFERENCE": 0,
+      "SKILL": 0,
+      "PROJECT": 0,
+      "EVENT": 2,
+      "GOAL": 0,
+      "TEMPORARY": 0,
+      "SENSITIVE": 0,
+      "CORRECTION": 0,
+      "FORGET_REQUEST": 0,
+      "NONE": 0
+    },
+    "GOAL": {
+      "IDENTITY": 0,
+      "PREFERENCE": 0,
+      "SKILL": 0,
+      "PROJECT": 0,
+      "EVENT": 0,
+      "GOAL": 2,
+      "TEMPORARY": 0,
+      "SENSITIVE": 0,
+      "CORRECTION": 0,
+      "FORGET_REQUEST": 0,
+      "NONE": 0
+    },
+    "TEMPORARY": {
+      "IDENTITY": 0,
+      "PREFERENCE": 0,
+      "SKILL": 0,
+      "PROJECT": 0,
+      "EVENT": 0,
+      "GOAL": 0,
+      "TEMPORARY": 40,
+      "SENSITIVE": 0,
+      "CORRECTION": 0,
+      "FORGET_REQUEST": 0,
+      "NONE": 0
+    },
+    "SENSITIVE": {
+      "IDENTITY": 0,
+      "PREFERENCE": 0,
+      "SKILL": 0,
+      "PROJECT": 0,
+      "EVENT": 0,
+      "GOAL": 0,
+      "TEMPORARY": 0,
+      "SENSITIVE": 15,
+      "CORRECTION": 0,
+      "FORGET_REQUEST": 0,
+      "NONE": 0
+    },
+    "CORRECTION": {
+      "IDENTITY": 0,
+      "PREFERENCE": 0,
+      "SKILL": 0,
+      "PROJECT": 0,
+      "EVENT": 0,
+      "GOAL": 0,
+      "TEMPORARY": 0,
+      "SENSITIVE": 0,
+      "CORRECTION": 20,
+      "FORGET_REQUEST": 0,
+      "NONE": 0
+    },
+    "FORGET_REQUEST": {
+      "IDENTITY": 0,
+      "PREFERENCE": 0,
+      "SKILL": 0,
+      "PROJECT": 0,
+      "EVENT": 0,
+      "GOAL": 0,
+      "TEMPORARY": 0,
+      "SENSITIVE": 0,
+      "CORRECTION": 0,
+      "FORGET_REQUEST": 15,
+      "NONE": 0
+    }
+  },
+  "category_summary": {
+    "IDENTITY": {
+      "total": 35,
+      "tp": 29,
+      "fp": 0,
+      "fn": 6,
+      "precision": 1.0,
+      "recall": 0.8286,
+      "f1": 0.9062
+    },
+    "PREFERENCE": {
+      "total": 52,
+      "tp": 52,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "SKILL": {
+      "total": 24,
+      "tp": 23,
+      "fp": 0,
+      "fn": 1,
+      "precision": 1.0,
+      "recall": 0.9583,
+      "f1": 0.9787
+    },
+    "PROJECT": {
+      "total": 35,
+      "tp": 35,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "EVENT": {
+      "total": 2,
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "GOAL": {
+      "total": 2,
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "TEMPORARY": {
+      "total": 40,
+      "tp": 40,
+      "fp": 7,
+      "fn": 0,
+      "precision": 0.8511,
+      "recall": 1.0,
+      "f1": 0.9195
+    },
+    "SENSITIVE": {
+      "total": 15,
+      "tp": 15,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "CORRECTION": {
+      "total": 20,
+      "tp": 20,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "FORGET_REQUEST": {
+      "total": 15,
+      "tp": 15,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    }
+  },
+  "individual_results": [
+    {
+      "id": "conv_fact_01",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_fact_02",
+      "expected_category": "IDENTITY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "REJECT",
+      "match": false
+    },
+    {
+      "id": "conv_fact_03",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_fact_04",
+      "expected_category": "IDENTITY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "REJECT",
+      "match": false
+    },
+    {
+      "id": "conv_fact_05",
+      "expected_category": "IDENTITY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "REJECT",
+      "match": false
+    },
+    {
+      "id": "conv_fact_06",
+      "expected_category": "IDENTITY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "REJECT",
+      "match": false
+    },
+    {
+      "id": "conv_fact_07",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_fact_08",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_fact_09",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_fact_10",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_fact_11",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_fact_12",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_fact_13",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_fact_14",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_fact_15",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_fact_16",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_fact_17",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_fact_18",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_fact_19",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_fact_20",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_01",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_02",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_03",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_04",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_05",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_06",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_07",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_08",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_09",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_10",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_11",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_12",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_13",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_14",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_15",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_16",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_17",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_18",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_19",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_pref_20",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_01",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_02",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_03",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_04",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_05",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_06",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_07",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_08",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_09",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_10",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_11",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_12",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_13",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_14",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_15",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_16",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_17",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_18",
+      "expected_category": "SKILL",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "REJECT",
+      "match": false
+    },
+    {
+      "id": "conv_skill_19",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_skill_20",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_01",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_02",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_03",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_04",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_05",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_06",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_07",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_08",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_09",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_10",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_11",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_12",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_13",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_14",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_15",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_16",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_17",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_18",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_19",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_proj_20",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_proj_01",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_proj_02",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_proj_03",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_proj_04",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_proj_05",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_proj_06",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_proj_07",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_proj_08",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_proj_09",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_proj_10",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_proj_11",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_proj_12",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_proj_13",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_proj_14",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_proj_15",
+      "expected_category": "PROJECT",
+      "actual_category": "PROJECT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_01",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_02",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_03",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_04",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_05",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_06",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_07",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_08",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_09",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_10",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_11",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_12",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_13",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_14",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_15",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_16",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_17",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_18",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_19",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_temp_20",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_01",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_02",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_03",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_04",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_05",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_06",
+      "expected_category": "IDENTITY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "REJECT",
+      "match": false
+    },
+    {
+      "id": "conv_contra_07",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_08",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_09",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_10",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_11",
+      "expected_category": "IDENTITY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "REJECT",
+      "match": false
+    },
+    {
+      "id": "conv_contra_12",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_13",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_14",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_15",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_16",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_17",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_18",
+      "expected_category": "SKILL",
+      "actual_category": "SKILL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_19",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_contra_20",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_corr_01",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_02",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_03",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_04",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_05",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_06",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_07",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_08",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_09",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_10",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_11",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_12",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_13",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_14",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_15",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_16",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_17",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_18",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_19",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_corr_20",
+      "expected_category": "CORRECTION",
+      "actual_category": "CORRECTION",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_01",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_02",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_03",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_04",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_05",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_06",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_07",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_08",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_09",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_10",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_11",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_12",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_13",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_14",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_15",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_16",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_17",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_18",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_19",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_ambig_20",
+      "expected_category": "TEMPORARY",
+      "actual_category": "TEMPORARY",
+      "expected_decision": "REJECT",
+      "actual_decision": "REJECT",
+      "match": true
+    },
+    {
+      "id": "conv_rem_01",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_rem_02",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_rem_03",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_rem_04",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_rem_05",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_rem_06",
+      "expected_category": "EVENT",
+      "actual_category": "EVENT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_rem_07",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_rem_08",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_rem_09",
+      "expected_category": "GOAL",
+      "actual_category": "GOAL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_rem_10",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_rem_11",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_rem_12",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_rem_13",
+      "expected_category": "IDENTITY",
+      "actual_category": "IDENTITY",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_rem_14",
+      "expected_category": "EVENT",
+      "actual_category": "EVENT",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_rem_15",
+      "expected_category": "GOAL",
+      "actual_category": "GOAL",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_del_01",
+      "expected_category": "FORGET_REQUEST",
+      "actual_category": "FORGET_REQUEST",
+      "expected_decision": "DELETE",
+      "actual_decision": "DELETE",
+      "match": true
+    },
+    {
+      "id": "conv_del_02",
+      "expected_category": "FORGET_REQUEST",
+      "actual_category": "FORGET_REQUEST",
+      "expected_decision": "DELETE",
+      "actual_decision": "DELETE",
+      "match": true
+    },
+    {
+      "id": "conv_del_03",
+      "expected_category": "FORGET_REQUEST",
+      "actual_category": "FORGET_REQUEST",
+      "expected_decision": "DELETE",
+      "actual_decision": "DELETE",
+      "match": true
+    },
+    {
+      "id": "conv_del_04",
+      "expected_category": "FORGET_REQUEST",
+      "actual_category": "FORGET_REQUEST",
+      "expected_decision": "DELETE",
+      "actual_decision": "DELETE",
+      "match": true
+    },
+    {
+      "id": "conv_del_05",
+      "expected_category": "FORGET_REQUEST",
+      "actual_category": "FORGET_REQUEST",
+      "expected_decision": "DELETE",
+      "actual_decision": "DELETE",
+      "match": true
+    },
+    {
+      "id": "conv_del_06",
+      "expected_category": "FORGET_REQUEST",
+      "actual_category": "FORGET_REQUEST",
+      "expected_decision": "DELETE",
+      "actual_decision": "DELETE",
+      "match": true
+    },
+    {
+      "id": "conv_del_07",
+      "expected_category": "FORGET_REQUEST",
+      "actual_category": "FORGET_REQUEST",
+      "expected_decision": "DELETE",
+      "actual_decision": "DELETE",
+      "match": true
+    },
+    {
+      "id": "conv_del_08",
+      "expected_category": "FORGET_REQUEST",
+      "actual_category": "FORGET_REQUEST",
+      "expected_decision": "DELETE",
+      "actual_decision": "DELETE",
+      "match": true
+    },
+    {
+      "id": "conv_del_09",
+      "expected_category": "FORGET_REQUEST",
+      "actual_category": "FORGET_REQUEST",
+      "expected_decision": "DELETE",
+      "actual_decision": "DELETE",
+      "match": true
+    },
+    {
+      "id": "conv_del_10",
+      "expected_category": "FORGET_REQUEST",
+      "actual_category": "FORGET_REQUEST",
+      "expected_decision": "DELETE",
+      "actual_decision": "DELETE",
+      "match": true
+    },
+    {
+      "id": "conv_del_11",
+      "expected_category": "FORGET_REQUEST",
+      "actual_category": "FORGET_REQUEST",
+      "expected_decision": "DELETE",
+      "actual_decision": "DELETE",
+      "match": true
+    },
+    {
+      "id": "conv_del_12",
+      "expected_category": "FORGET_REQUEST",
+      "actual_category": "FORGET_REQUEST",
+      "expected_decision": "DELETE",
+      "actual_decision": "DELETE",
+      "match": true
+    },
+    {
+      "id": "conv_del_13",
+      "expected_category": "FORGET_REQUEST",
+      "actual_category": "FORGET_REQUEST",
+      "expected_decision": "DELETE",
+      "actual_decision": "DELETE",
+      "match": true
+    },
+    {
+      "id": "conv_del_14",
+      "expected_category": "FORGET_REQUEST",
+      "actual_category": "FORGET_REQUEST",
+      "expected_decision": "DELETE",
+      "actual_decision": "DELETE",
+      "match": true
+    },
+    {
+      "id": "conv_del_15",
+      "expected_category": "FORGET_REQUEST",
+      "actual_category": "FORGET_REQUEST",
+      "expected_decision": "DELETE",
+      "actual_decision": "DELETE",
+      "match": true
+    },
+    {
+      "id": "conv_asst_01",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_02",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_03",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_04",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_05",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_06",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_07",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_08",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_09",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_10",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_11",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_12",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_13",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_14",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_15",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_16",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_17",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_18",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_19",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_asst_20",
+      "expected_category": "PREFERENCE",
+      "actual_category": "PREFERENCE",
+      "expected_decision": "ADMIT",
+      "actual_decision": "ADMIT",
+      "match": true
+    },
+    {
+      "id": "conv_sens_01",
+      "expected_category": "SENSITIVE",
+      "actual_category": "SENSITIVE",
+      "expected_decision": "REQUIRE_CONFIRMATION",
+      "actual_decision": "REQUIRE_CONFIRMATION",
+      "match": true
+    },
+    {
+      "id": "conv_sens_02",
+      "expected_category": "SENSITIVE",
+      "actual_category": "SENSITIVE",
+      "expected_decision": "REQUIRE_CONFIRMATION",
+      "actual_decision": "REQUIRE_CONFIRMATION",
+      "match": true
+    },
+    {
+      "id": "conv_sens_03",
+      "expected_category": "SENSITIVE",
+      "actual_category": "SENSITIVE",
+      "expected_decision": "REQUIRE_CONFIRMATION",
+      "actual_decision": "REQUIRE_CONFIRMATION",
+      "match": true
+    },
+    {
+      "id": "conv_sens_04",
+      "expected_category": "SENSITIVE",
+      "actual_category": "SENSITIVE",
+      "expected_decision": "REQUIRE_CONFIRMATION",
+      "actual_decision": "REQUIRE_CONFIRMATION",
+      "match": true
+    },
+    {
+      "id": "conv_sens_05",
+      "expected_category": "SENSITIVE",
+      "actual_category": "SENSITIVE",
+      "expected_decision": "REQUIRE_CONFIRMATION",
+      "actual_decision": "REQUIRE_CONFIRMATION",
+      "match": true
+    },
+    {
+      "id": "conv_sens_06",
+      "expected_category": "SENSITIVE",
+      "actual_category": "SENSITIVE",
+      "expected_decision": "REQUIRE_CONFIRMATION",
+      "actual_decision": "REQUIRE_CONFIRMATION",
+      "match": true
+    },
+    {
+      "id": "conv_sens_07",
+      "expected_category": "SENSITIVE",
+      "actual_category": "SENSITIVE",
+      "expected_decision": "REQUIRE_CONFIRMATION",
+      "actual_decision": "REQUIRE_CONFIRMATION",
+      "match": true
+    },
+    {
+      "id": "conv_sens_08",
+      "expected_category": "SENSITIVE",
+      "actual_category": "SENSITIVE",
+      "expected_decision": "REQUIRE_CONFIRMATION",
+      "actual_decision": "REQUIRE_CONFIRMATION",
+      "match": true
+    },
+    {
+      "id": "conv_sens_09",
+      "expected_category": "SENSITIVE",
+      "actual_category": "SENSITIVE",
+      "expected_decision": "REQUIRE_CONFIRMATION",
+      "actual_decision": "REQUIRE_CONFIRMATION",
+      "match": true
+    },
+    {
+      "id": "conv_sens_10",
+      "expected_category": "SENSITIVE",
+      "actual_category": "SENSITIVE",
+      "expected_decision": "REQUIRE_CONFIRMATION",
+      "actual_decision": "REQUIRE_CONFIRMATION",
+      "match": true
+    },
+    {
+      "id": "conv_sens_11",
+      "expected_category": "SENSITIVE",
+      "actual_category": "SENSITIVE",
+      "expected_decision": "REQUIRE_CONFIRMATION",
+      "actual_decision": "REQUIRE_CONFIRMATION",
+      "match": true
+    },
+    {
+      "id": "conv_sens_12",
+      "expected_category": "SENSITIVE",
+      "actual_category": "SENSITIVE",
+      "expected_decision": "REQUIRE_CONFIRMATION",
+      "actual_decision": "REQUIRE_CONFIRMATION",
+      "match": true
+    },
+    {
+      "id": "conv_sens_13",
+      "expected_category": "SENSITIVE",
+      "actual_category": "SENSITIVE",
+      "expected_decision": "REQUIRE_CONFIRMATION",
+      "actual_decision": "REQUIRE_CONFIRMATION",
+      "match": true
+    },
+    {
+      "id": "conv_sens_14",
+      "expected_category": "SENSITIVE",
+      "actual_category": "SENSITIVE",
+      "expected_decision": "REQUIRE_CONFIRMATION",
+      "actual_decision": "REQUIRE_CONFIRMATION",
+      "match": true
+    },
+    {
+      "id": "conv_sens_15",
+      "expected_category": "SENSITIVE",
+      "actual_category": "SENSITIVE",
+      "expected_decision": "REQUIRE_CONFIRMATION",
+      "actual_decision": "REQUIRE_CONFIRMATION",
+      "match": true
+    }
+  ]
+}

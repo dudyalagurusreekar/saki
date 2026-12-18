@@ -65,41 +65,14 @@ export class HudGeometry {
     }
 
     // -------------------------------------------------------------
-    // 3. Quadrant Corner Brackets (Framing the Core)
+    // 3. Quadrant Corner Brackets removed - clean voice orb
     // -------------------------------------------------------------
     const frameSize = baseRadius * 2.3 * outerScale;
-    const bracketLen = 14;
-    ctx.strokeStyle = rgbaToString(accentColor, 0.4 * alpha);
-    ctx.lineWidth = 1.2;
 
     // Top-Left
-    ctx.beginPath();
-    ctx.moveTo(centerX - frameSize, centerY - frameSize + bracketLen);
-    ctx.lineTo(centerX - frameSize, centerY - frameSize);
-    ctx.lineTo(centerX - frameSize + bracketLen, centerY - frameSize);
-    ctx.stroke();
-
     // Top-Right
-    ctx.beginPath();
-    ctx.moveTo(centerX + frameSize - bracketLen, centerY - frameSize);
-    ctx.lineTo(centerX + frameSize, centerY - frameSize);
-    ctx.lineTo(centerX + frameSize, centerY - frameSize + bracketLen);
-    ctx.stroke();
-
     // Bottom-Left
-    ctx.beginPath();
-    ctx.moveTo(centerX - frameSize, centerY + frameSize - bracketLen);
-    ctx.lineTo(centerX - frameSize, centerY + frameSize);
-    ctx.lineTo(centerX - frameSize + bracketLen, centerY + frameSize);
-    ctx.stroke();
-
     // Bottom-Right
-    ctx.beginPath();
-    ctx.moveTo(centerX + frameSize - bracketLen, centerY + frameSize);
-    ctx.lineTo(centerX + frameSize, centerY + frameSize);
-    ctx.lineTo(centerX + frameSize, centerY + frameSize - bracketLen);
-    ctx.stroke();
-
     // -------------------------------------------------------------
     // 4. Sci-Fi Peripheral Telemetry & State Readouts
     // -------------------------------------------------------------

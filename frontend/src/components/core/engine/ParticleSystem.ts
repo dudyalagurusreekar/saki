@@ -182,10 +182,9 @@ export class ParticleSystem {
           }
 
           case "neural_swirl": {
-            // THINKING: Pronounced layered orbital swirl & internal circulation
-            const swirlShift = Math.sin(t * 3.5 + p.pulseOffset) * 14 * turbulence;
-            p.pos.z += Math.cos(t * 2.8 + p.pulseOffset) * 10 * turbulence;
-            p.pos.y += swirlShift * 0.4;
+            // THINKING: Smooth synchronized concentric focusing orbit (non-random, purposeful convergence)
+            targetRadius = p.orbitRadius * (0.92 + Math.sin(this.timeAccumulator * 2.2 + p.id * 0.08) * 0.12);
+            p.pos.y += Math.sin(this.timeAccumulator * 2.0 + p.orbitAngle) * 0.35 * speedMult;
             break;
           }
 

@@ -68,8 +68,8 @@ export const QUALITY_CONFIGS: Record<QualityLevel, QualityConfig> = {
 export const STATE_VISUAL_PROFILES: Record<SakiState, StateVisualProfile> = {
   IDLE: {
     name: "IDLE",
-    primaryColor: { r: 245, g: 248, b: 255, a: 0.92 },    // Neutral Soft White
-    secondaryColor: { r: 205, g: 220, b: 245, a: 0.80 },  // Silver Ice
+    primaryColor: { r: 255, g: 255, b: 255, a: 0.96 },    // Pure Crisp White
+    secondaryColor: { r: 226, g: 232, b: 240, a: 0.85 },  // Soft White Halo
     accentColor: { r: 255, g: 255, b: 255, a: 1.0 },      // Pure Luminous White
     ambientBackdrop: { r: 15, g: 20, b: 35, a: 0.35 },    // Dim Deep Space
     coreRadiusMultiplier: 1.0,
@@ -124,9 +124,9 @@ export const STATE_VISUAL_PROFILES: Record<SakiState, StateVisualProfile> = {
 
   PROCESSING: {
     name: "PROCESSING",
-    primaryColor: { r: 245, g: 158, b: 11, a: 0.95 },    // 🟡 Warm Amber / Gold
-    secondaryColor: { r: 251, g: 191, b: 36, a: 0.85 },  // Gold
-    accentColor: { r: 253, g: 230, b: 138, a: 1.0 },     // Bright Sunlight
+    primaryColor: { r: 250, g: 204, b: 21, a: 0.95 },    // 🟡 Crisp Yellow
+    secondaryColor: { r: 253, g: 224, b: 71, a: 0.88 },  // Bright Yellow
+    accentColor: { r: 254, g: 249, b: 195, a: 1.0 },     // Luminous Yellow
     ambientBackdrop: { r: 45, g: 26, b: 5, a: 0.45 },
     coreRadiusMultiplier: 1.2,
     corePulsingSpeed: 2.1,                                // Controlled energy buildup
@@ -152,29 +152,29 @@ export const STATE_VISUAL_PROFILES: Record<SakiState, StateVisualProfile> = {
 
   THINKING: {
     name: "THINKING",
-    primaryColor: { r: 245, g: 190, b: 11, a: 0.95 },    // 🟡 Yellow / Gold Energy
-    secondaryColor: { r: 251, g: 191, b: 36, a: 0.85 },  // Warm Gold
-    accentColor: { r: 254, g: 240, b: 138, a: 1.0 },     // Luminous Gold
+    primaryColor: { r: 250, g: 204, b: 21, a: 0.96 },    // 🟡 Pure Yellow Energy
+    secondaryColor: { r: 253, g: 224, b: 71, a: 0.88 },  // Bright Yellow
+    accentColor: { r: 254, g: 249, b: 195, a: 1.0 },     // Luminous Yellow
     ambientBackdrop: { r: 45, g: 30, b: 5, a: 0.5 },
-    coreRadiusMultiplier: 1.3,
-    corePulsingSpeed: 1.85,
-    coreTurbulence: 0.8,                                  // Strong internal energy movement
-    rotationSpeedMultiplier: 1.85,                        // Pronounced orbital rotation
-    particleSpeedMultiplier: 1.6,
-    particleTurbulence: 0.85,                             // Layered neural swirl
-    particleSwarmRadius: 1.3,
-    particleFlowDirection: "chaotic",
-    particleFlowMode: "neural_swirl",                     // Multi-frequency layered particle swirl
-    transitionDuration: 500,
-    energyDistortion: 0.6,                                 // Dynamic plasma lobes
-    outerStructureScale: 1.12,
-    innerFilamentSpeed: 2.5,                              // High-speed internal energy circulation
-    particleDensityFactor: 1.0,                            // Full particle engagement
+    coreRadiusMultiplier: 1.24,
+    corePulsingSpeed: 1.6,
+    coreTurbulence: 0.35,                                 // Ordered focused cognition (no erratic scatter)
+    rotationSpeedMultiplier: 1.65,                        // Steady focused orbital rotation
+    particleSpeedMultiplier: 1.35,
+    particleTurbulence: 0.25,                             // Smooth synchronized neural spiral
+    particleSwarmRadius: 1.08,
+    particleFlowDirection: "converging",
+    particleFlowMode: "neural_swirl",                     // Purposeful inward concentric spiral focus
+    transitionDuration: 420,
+    energyDistortion: 0.32,                               // Smooth harmonic lens distortion
+    outerStructureScale: 1.08,
+    innerFilamentSpeed: 2.0,
+    particleDensityFactor: 0.95,
     speechHarmonicDepth: 0.0,
-    ringTiltMultiplier: 1.65,
+    ringTiltMultiplier: 1.35,
     hudAlpha: 0.95,
-    hudActivityText: "NEURAL REASONING // LAYERED COGNITION",
-    glowIntensityMultiplier: 1.45,
+    hudActivityText: "NEURAL REASONING // CONCENTRIC FOCUS",
+    glowIntensityMultiplier: 1.4,
     constellationLines: true,
   },
 

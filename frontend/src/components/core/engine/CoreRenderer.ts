@@ -140,9 +140,9 @@ export class CoreRenderer {
     this.canvas.style.width = `${width}px`;
     this.canvas.style.height = `${height}px`;
 
-    // Recompute base core radius based on smaller viewport dimension
+    // Recompute base core radius safely so even max radial glow never touches canvas edges
     const minDim = Math.min(width, height);
-    this.baseRadius = Math.max(40, Math.min(130, minDim * 0.16 * this.options.scale));
+    this.baseRadius = Math.max(36, Math.min(115, minDim * 0.138 * this.options.scale));
 
     this.particleSystem = new ParticleSystem(this.baseRadius, qualityConfig.particleCount);
     this.orbitalRings.setBaseRadius(this.baseRadius);
@@ -173,9 +173,7 @@ export class CoreRenderer {
       cancelAnimationFrame(this.animFrameId);
       this.animFrameId = null;
     }
-    if (this.audioAnalyzer) {
-      this.audioAnalyzer.suspend();
-    }
+    // Keep shared AudioContext alive across tab transitions so voice playback never gets muted
   }
 
   public destroy(): void {
@@ -244,28 +242,20 @@ export class CoreRenderer {
     ctx.globalAlpha = this.options.opacity;
 
     // -------------------------------------------------------------
-    // PASS 0: Clear Canvas & Ambient Backdrop
+    // PASS 0: Transparent Canvas Clear (Pure #000000 backdrop handled by stage; no square gradient box)
     // -------------------------------------------------------------
     ctx.clearRect(0, 0, this.width, this.height);
 
-    // Subtle dark cosmic radial gradient backdrop
-    const bgRadius = Math.max(this.width, this.height) * 0.65;
-    const bgGrad = ctx.createRadialGradient(centerX, centerY, this.baseRadius * 0.5, centerX, centerY, bgRadius);
     const isNight = this.options.theme === "night_sky";
-
-    if (isNight) {
-      bgGrad.addColorStop(0, rgbaToString(profile.ambientBackdrop, 0.45));
-      bgGrad.addColorStop(0.55, rgbaToString(profile.ambientBackdrop, 0.15));
-      bgGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
-    } else {
-      // Clear sky ambient aura
-      bgGrad.addColorStop(0, rgbaToString(profile.primaryColor, 0.18));
-      bgGrad.addColorStop(0.5, rgbaToString(profile.secondaryColor, 0.08));
+    if (!isNight) {
+      const bgRadius = Math.min(this.width, this.height) * 0.42;
+      const bgGrad = ctx.createRadialGradient(centerX, centerY, this.baseRadius * 0.5, centerX, centerY, bgRadius);
+      bgGrad.addColorStop(0, rgbaToString(profile.primaryColor, 0.16));
+      bgGrad.addColorStop(0.55, rgbaToString(profile.secondaryColor, 0.06));
       bgGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, this.width, this.height);
     }
-
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, this.width, this.height);
 
     // -------------------------------------------------------------
     // PASS 1: Back Depth Layer (Behind Core)

@@ -162,7 +162,7 @@ class ResearchPlanner:
         plan = cls.create_plan(question, depth_level=depth_level)
         state = ResearchState()
         
-        from backend.services.gemini_search import GeminiSearchProvider
+        from backend.services.web_controller import WebIntelligenceController
         
         seen_queries = set()
         pending_queries = list(plan.initial_queries)
@@ -208,7 +208,8 @@ class ResearchPlanner:
             state.searches_count += 1
             state.depth_count += 1
 
-            raw_results = GeminiSearchProvider.search(sanitized_q, max_results=3)
+            raw_candidates, _ = WebIntelligenceController._run_configured_search(sanitized_q, max_results=3)
+            raw_results = WebIntelligenceController._filter_valid_results(raw_candidates)
             step.result_count = len(raw_results)
             step.status = STEP_COMPLETED if raw_results else STEP_FAILED
 

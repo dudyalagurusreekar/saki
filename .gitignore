@@ -1,9 +1,9 @@
 # Python
 __pycache__/
 *.pyc
-.venv/
-venv/
-env/
+/.venv/
+/venv/
+/env/
 
 # Node
 node_modules/
@@ -44,7 +44,7 @@ coverage/
 .cache/venv/
 
 # Models & Weights
-models/
+/models/
 *.onnx
 *.bin
 
@@ -59,3 +59,15 @@ data/test_uploads/
 !GEMINI.md
 !.agents/
 
+
+# Runtime caches, logs, local DBs, and audio test recordings
+data/desktop_cache/
+data/logs/
+data/*.log
+data/*.pid
+data/browser_shortcut.flag
+data/saki_memory.db*
+data/tts_audition_samples/
+data/voice_acceptance_recordings/
+*.blend1
+.pytest_cache/

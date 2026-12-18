@@ -28,9 +28,14 @@ class LanguageProfile:
     english_terms: List[str] = field(default_factory=list)
     mixed_terms: List[str] = field(default_factory=list)
     language_segments: List[Dict[str, Any]] = field(default_factory=list)
-    detection_source: str = "unicode_script"  # "unicode_script", "romanized_lexicon", "stt_hint", "conversation_context", "manual_override", "fallback"
+    detection_source: str = "unicode_script"  # "unicode_script", "romanized_lexicon", "asr_audio_language", "asr_uncertain_corrupt_script", "conversation_context", "manual_override", "fallback"
     requested_output_language: Optional[str] = None
     manual_mode: Optional[str] = "AUTO"
+    asr_language: Optional[str] = None
+    asr_confidence: Optional[float] = None
+    script_plausible: bool = True
+    recognition_uncertain: bool = False
+    uncertainty_reason: Optional[str] = None
 
     def __post_init__(self):
         if not self.primary_language:
@@ -61,7 +66,12 @@ class LanguageProfile:
             "language_segments": self.language_segments,
             "detection_source": self.detection_source,
             "requested_output_language": self.requested_output_language,
-            "manual_mode": self.manual_mode
+            "manual_mode": self.manual_mode,
+            "asr_language": self.asr_language,
+            "asr_confidence": round(self.asr_confidence, 3) if self.asr_confidence is not None else None,
+            "script_plausible": self.script_plausible,
+            "recognition_uncertain": self.recognition_uncertain,
+            "uncertainty_reason": self.uncertainty_reason,
         }
 
 
@@ -123,27 +133,116 @@ class MultilingualService:
 
     # Romanized Telugu common vocabulary for phonetic/transliterated Telugu detection
     ROMANIZED_TELUGU_WORDS: Set[str] = {
-        "ela", "elaga", "unnav", "unnavu", "unnaru", "unnara", "unnamu", "unnanu",
+        "ela", "elaga", "yela", "unnav", "unnavu", "unnaru", "unnara", "unnamu", "unnanu", "unna",
         "namaskaram", "namaste", "bagunnanu", "bagundi", "bagunnara", "bagane", "baga",
         "ledu", "lede", "kavali", "vaddu", "cheppu", "cheppandi", "cheddam", "cheyali",
-        "cheyandi", "enduku", "vastundi", "em", "emi", "enti", "entandi", "eppudu",
+        "cheyandi", "cheyyali", "chesava", "chestunna", "chestunnav", "cheppindi",
+        "enduku", "vastundi", "em", "emi", "emiti", "enti", "entandi", "eppudu", "ivvala", "repu", "ninna",
         "ekkada", "evuru", "evaru", "naaku", "maaku", "meeku", "neeku", "nenu", "memu",
         "meeru", "nuvvu", "chala", "kastam", "istam", "ishttam", "roju", "dina", "bhasha",
         "dhanyavadalu", "avunu", "kaadu", "undhi", "undi", "chudu", "chudandi", "cheppuko",
-        "telugu", "telugulo", "matladu", "matladandi", "sahayam", "cheyi", "chesava",
-        "chustunnav", "chestunnav", "tinnava", "paduko", "kada", "kadha", "andi",
-        "annai", "garu", "ra", "re"
+        "telugu", "telugulo", "matladu", "matladandi", "matladadam", "sahayam", "cheyi",
+        "chustunnav", "chustunna", "tinnava", "paduko", "kada", "kadha", "andi", "sare",
+        "annai", "garu", "ra", "re", "tagudama", "tagutunna", "vellanu", "vellali", "hyderabad",
+        "rajadhani", "telangana", "vaathavaranam", "vathavaranam", "nerchukovali"
     }
 
     # Romanized Kannada common vocabulary for phonetic/transliterated Kannada detection
     ROMANIZED_KANNADA_WORDS: Set[str] = {
-        "hege", "iddira", "iddene", "iddiya", "namaskara", "namaste", "chennagiddini",
-        "chennagide", "chennagi", "beku", "beda", "heli", "helu", "madona", "madabeku",
-        "madi", "yake", "enu", "yavaga", "elli", "yaru", "nanage", "namage", "nimage",
-        "ninage", "nanu", "navu", "neevu", "neenu", "tumba", "kasta", "ishta", "dina",
-        "bhashe", "dhanyavadagalu", "houdu", "illa", "ide", "nodi", "kannada", "kannadadalli",
-        "mathadi", "mathadu", "sahaya", "madu", "madidya", "oota", "aytha"
+        "hege", "hage", "hegidde", "hegiddira", "iddira", "iddene", "iddiya", "namaskara", "namaste",
+        "chennagiddini", "chennagide", "chennagi", "beku", "bheku", "beda", "heli", "helu",
+        "madona", "madabeku", "madabahuda", "madi", "madidde", "madidya", "madu",
+        "yake", "enu", "yavaga", "yavudu", "yaudhu", "elli", "yaru",
+        "nanage", "namage", "nimage", "ninage", "nanu", "naanu", "navu", "neevu", "neenu",
+        "tumba", "kasta", "ishta", "dina", "bhashe", "dhanyavadagalu", "houdu", "haudu",
+        "illa", "alla", "ide", "nodi", "kannada", "kannadadalli", "mathadi", "mathadu",
+        "sahaya", "oota", "aytha", "ivattu", "nale", "hogtidini", "bandidini", "gottilla",
+        "kelsa", "ooru", "bengaluru", "tumakuru", "karnataka", "havamaana", "kaliyabeku"
     }
+
+    @classmethod
+    def get_script_distribution(cls, text: str) -> Dict[str, Any]:
+        """Returns exact Unicode script character counts and percentages without modifying text."""
+        s = text or ""
+        te = len(re.findall(cls.TELUGU_RANGE, s))
+        kn = len(re.findall(cls.KANNADA_RANGE, s))
+        la = len(re.findall(cls.LATIN_RANGE, s))
+        plaus = cls.analyze_script_plausibility(s)
+        other = plaus["implausible_chars"]
+        total_alpha = max(1, te + kn + la + other)
+        return {
+            "length": len(s),
+            "telugu_chars": te,
+            "kannada_chars": kn,
+            "latin_chars": la,
+            "unexpected_chars": other,
+            "unexpected_scripts": plaus["unexpected_scripts"],
+            "telugu_pct": round((te / total_alpha) * 100.0, 1),
+            "kannada_pct": round((kn / total_alpha) * 100.0, 1),
+            "latin_pct": round((la / total_alpha) * 100.0, 1),
+        }
+
+    COMMON_ENGLISH_ANCHOR_WORDS: Set[str] = {
+        "the", "is", "are", "was", "were", "how", "what", "why", "when", "where", "who",
+        "can", "could", "would", "should", "you", "your", "this", "that", "today", "weather",
+        "please", "explain", "help", "with", "about", "hello", "morning", "evening", "good",
+        "have", "has", "do", "does", "did", "and", "for", "from", "with", "not", "tell",
+    }
+
+    @classmethod
+    def analyze_script_plausibility(cls, text: str) -> Dict[str, Any]:
+        """Inspects text for unexpected foreign scripts or degenerate repetition artifacts."""
+        clean = (text or "").strip()
+        if not clean:
+            return {"implausible_chars": 0, "unexpected_scripts": [], "has_repetition": False, "is_empty": True}
+
+        unexpected_ranges = {
+            "arabic": ("\u0600", "\u06FF"),
+            "devanagari": ("\u0900", "\u097F"),
+            "bengali": ("\u0980", "\u09FF"),
+            "gurmukhi": ("\u0A00", "\u0A7F"),
+            "gujarati": ("\u0A80", "\u0AFF"),
+            "odia": ("\u0B00", "\u0B7F"),
+            "tamil": ("\u0B80", "\u0BFF"),
+            "malayalam": ("\u0D00", "\u0D7F"),
+            "cyrillic": ("\u0400", "\u04FF"),
+            "cjk": ("\u4E00", "\u9FFF"),
+        }
+        unexpected: Set[str] = set()
+        implausible_chars = 0
+        for ch in clean:
+            if ch == "\ufffd":
+                unexpected.add("replacement_char")
+                implausible_chars += 1
+                continue
+            for s_name, (lo, hi) in unexpected_ranges.items():
+                if lo <= ch <= hi:
+                    unexpected.add(s_name)
+                    implausible_chars += 1
+                    break
+
+        compact = re.sub(r"\s+", "", clean)
+        tokens = [t.strip(".,!?:;\"'()-।") for t in clean.split() if t.strip(".,!?:;\"'()-।")]
+        has_repetition = False
+        if len(tokens) >= 4 and (len({t.lower() for t in tokens}) / float(len(tokens)) < 0.35):
+            has_repetition = True
+        elif len(tokens) >= 3:
+            for idx in range(len(tokens) - 2):
+                if tokens[idx].lower() == tokens[idx + 1].lower() == tokens[idx + 2].lower():
+                    has_repetition = True
+                    break
+        if not has_repetition and len(compact) >= 12:
+            unique_ratio = len(set(compact)) / float(len(compact))
+            if (len(compact) < 80 and unique_ratio < 0.25) or len(set(compact)) <= 6 or bool(re.search(r"(.{2,10})\1{3,}", compact)):
+                has_repetition = True
+
+        alnum_count = sum(1 for ch in clean if ch.isalnum() or ("\u0C00" <= ch <= "\u0CFF"))
+        return {
+            "implausible_chars": implausible_chars,
+            "unexpected_scripts": sorted(unexpected),
+            "has_repetition": has_repetition,
+            "is_empty": alnum_count == 0,
+        }
 
     @classmethod
     def extract_language_segments(cls, text: str, primary_lang: str = "en") -> List[Dict[str, Any]]:
@@ -207,21 +306,65 @@ class MultilingualService:
     def classify_text(
         cls,
         text: str,
-        recent_history: Optional[List[Dict[str, Any]]] = None
+        recent_history: Optional[List[Dict[str, Any]]] = None,
+        stt_language: Optional[str] = None,
+        stt_confidence: Optional[float] = None,
+        stt_uncertain: bool = False,
+        script_plausible: Optional[bool] = None,
+        language_mode: str = "AUTO",
+        uncertainty_reason: Optional[str] = None,
     ) -> LanguageProfile:
         """
-        Classifies input text by script ratios, Unicode ranges, code mixing,
-        and Romanized Indic vocabulary. Leverages recent conversational context
-        for short/ambiguous messages.
+        Classifies input text using script ratios, Unicode ranges, Romanized Indic vocabulary,
+        ASR detected language & quality signals, and recent conversational context for short acks.
         """
-        if not text or not text.strip():
+        norm_stt = (stt_language or "").lower().strip()
+        if norm_stt in ("", "auto", "unknown"):
+            norm_stt = ""
+        norm_mode = (language_mode or "AUTO").upper().strip()
+        mode_anchor = (
+            "te" if norm_mode in ("TE", "TELUGU")
+            else "kn" if norm_mode in ("KN", "KANNADA")
+            else "en" if norm_mode in ("EN", "ENGLISH")
+            else ""
+        )
+        plaus_info = cls.analyze_script_plausibility(text or "")
+        effective_plausible = (
+            False
+            if (script_plausible is False or plaus_info["implausible_chars"] > 0 or plaus_info["has_repetition"])
+            else True
+        )
+
+        # Unreliable / empty / corrupt-script ASR transcript guard
+        if not text or not text.strip() or plaus_info["is_empty"] or not effective_plausible:
+            anchor = mode_anchor or (norm_stt if norm_stt in ("te", "kn", "en") else "en")
+            is_uncertain = bool(
+                stt_uncertain
+                or (not effective_plausible)
+                or (norm_stt in ("te", "kn") and (not text or not text.strip() or plaus_info["is_empty"]))
+                or (mode_anchor in ("te", "kn") and (not text or not text.strip() or plaus_info["is_empty"]))
+            )
+            reason = uncertainty_reason or (
+                "unexpected_script:" + ",".join(plaus_info["unexpected_scripts"])
+                if plaus_info["implausible_chars"] > 0
+                else ("repetition_loop" if plaus_info["has_repetition"] else ("empty_transcript" if is_uncertain else None))
+            )
+            label_map = {"te": "తెలుగు (Telugu)", "kn": "ಕನ್ನಡ (Kannada)", "en": "English"}
+            mode_map = {"te": "pure_te", "kn": "pure_kn", "en": "pure_en"}
             return LanguageProfile(
-                language="en",
-                primary_language="en",
-                confidence=1.0,
-                mode="pure_en",
-                language_label="English",
-                detection_source="fallback"
+                language=anchor,
+                primary_language=anchor,
+                confidence=round(float(stt_confidence), 3) if stt_confidence is not None else 0.5,
+                mode=mode_map.get(anchor, "pure_en"),
+                indic_script="telugu" if anchor == "te" else ("kannada" if anchor == "kn" else None),
+                language_label=label_map.get(anchor, "English"),
+                detection_source="asr_uncertain_corrupt_script" if is_uncertain else "fallback",
+                manual_mode=norm_mode or "AUTO",
+                asr_language=norm_stt or None,
+                asr_confidence=stt_confidence,
+                script_plausible=effective_plausible and not plaus_info["is_empty"],
+                recognition_uncertain=is_uncertain,
+                uncertainty_reason=reason,
             )
 
         clean = text.strip()
@@ -238,13 +381,20 @@ class MultilingualService:
         is_short_utterance = len(words) <= 5 and total_letters <= 30
 
         if total_letters == 0:
+            anchor = mode_anchor or (norm_stt if norm_stt in ("te", "kn", "en") else "en")
             return LanguageProfile(
-                language="en",
-                primary_language="en",
+                language=anchor,
+                primary_language=anchor,
                 confidence=1.0,
-                mode="pure_en",
-                language_label="English",
-                detection_source="fallback"
+                mode="pure_te" if anchor == "te" else ("pure_kn" if anchor == "kn" else "pure_en"),
+                indic_script="telugu" if anchor == "te" else ("kannada" if anchor == "kn" else None),
+                language_label="తెలుగు (Telugu)" if anchor == "te" else ("ಕನ್ನಡ (Kannada)" if anchor == "kn" else "English"),
+                detection_source="fallback",
+                asr_language=norm_stt or None,
+                asr_confidence=stt_confidence,
+                script_plausible=False,
+                recognition_uncertain=bool(stt_uncertain or norm_stt in ("te", "kn")),
+                uncertainty_reason=uncertainty_reason or "no_recognized_letters",
             )
 
         te_ratio = telugu_count / total_letters
@@ -259,6 +409,7 @@ class MultilingualService:
         # Check Romanized Telugu & Kannada words
         romanized_te_count = sum(1 for w in words_lower if w in cls.ROMANIZED_TELUGU_WORDS)
         romanized_kn_count = sum(1 for w in words_lower if w in cls.ROMANIZED_KANNADA_WORDS)
+        english_anchor_hits = sum(1 for w in words_lower if w in cls.COMMON_ENGLISH_ANCHOR_WORDS)
 
         # 1. Telugu Unicode Script classification
         if te_ratio >= 0.12:
@@ -266,6 +417,9 @@ class MultilingualService:
             mode = "te+en" if is_mixed else "pure_te"
             label = "తెలుగు + English" if is_mixed else "తెలుగు (Telugu)"
             conf = min(1.0, te_ratio + (en_ratio * 0.5 if is_mixed else 0.0))
+            if norm_stt == "te" and stt_confidence is not None:
+                conf = max(conf, float(stt_confidence))
+            script_disagrees_asr = bool((mode_anchor == "kn" or (norm_mode == "AUTO" and norm_stt == "kn" and (stt_confidence or 0.0) >= 0.72)) and te_ratio >= 0.3)
             segments = cls.extract_language_segments(clean, primary_lang="te")
             return LanguageProfile(
                 language="te",
@@ -281,7 +435,12 @@ class MultilingualService:
                 language_label=label,
                 english_terms=english_words,
                 language_segments=segments,
-                detection_source="unicode_script"
+                detection_source="unicode_script",
+                asr_language=norm_stt or None,
+                asr_confidence=stt_confidence,
+                script_plausible=not script_disagrees_asr,
+                recognition_uncertain=bool(stt_uncertain or script_disagrees_asr),
+                uncertainty_reason=uncertainty_reason or ("asr_kn_script_te_mismatch" if script_disagrees_asr else None),
             )
 
         # 2. Kannada Unicode Script classification
@@ -290,6 +449,9 @@ class MultilingualService:
             mode = "kn+en" if is_mixed else "pure_kn"
             label = "ಕನ್ನಡ + English" if is_mixed else "ಕನ್ನಡ (Kannada)"
             conf = min(1.0, kn_ratio + (en_ratio * 0.5 if is_mixed else 0.0))
+            if norm_stt == "kn" and stt_confidence is not None:
+                conf = max(conf, float(stt_confidence))
+            script_disagrees_asr = bool((mode_anchor == "te" or (norm_mode == "AUTO" and norm_stt == "te" and (stt_confidence or 0.0) >= 0.72)) and kn_ratio >= 0.3)
             segments = cls.extract_language_segments(clean, primary_lang="kn")
             return LanguageProfile(
                 language="kn",
@@ -305,14 +467,19 @@ class MultilingualService:
                 language_label=label,
                 english_terms=english_words,
                 language_segments=segments,
-                detection_source="unicode_script"
+                detection_source="unicode_script",
+                asr_language=norm_stt or None,
+                asr_confidence=stt_confidence,
+                script_plausible=not script_disagrees_asr,
+                recognition_uncertain=bool(stt_uncertain or script_disagrees_asr),
+                uncertainty_reason=uncertainty_reason or ("asr_te_script_kn_mismatch" if script_disagrees_asr else None),
             )
 
         # 3. Romanized Telugu Classification
         if romanized_te_count >= 1 and (
-            romanized_te_count / total_roman_words >= 0.15 
-            or romanized_te_count >= 2 
-            or any(w in {"ela", "unnav", "unnavu", "bagunnanu", "namaskaram", "cheppu", "telugulo", "telugu", "enduku", "vastundi"} for w in words_lower)
+            romanized_te_count / total_roman_words >= 0.15
+            or romanized_te_count >= 2
+            or any(w in {"ela", "unnav", "unnavu", "bagunnanu", "namaskaram", "cheppu", "telugulo", "telugu", "enduku", "vastundi", "undi", "repu", "ivvala"} for w in words_lower)
         ):
             is_mixed = True
             mode = "te+en"
@@ -333,14 +500,19 @@ class MultilingualService:
                 language_label=label,
                 english_terms=english_words,
                 language_segments=segments,
-                detection_source="romanized_lexicon"
+                detection_source="romanized_lexicon",
+                asr_language=norm_stt or None,
+                asr_confidence=stt_confidence,
+                script_plausible=True,
+                recognition_uncertain=bool(stt_uncertain),
+                uncertainty_reason=uncertainty_reason,
             )
 
         # 4. Romanized Kannada Classification
         if romanized_kn_count >= 1 and (
-            romanized_kn_count / total_roman_words >= 0.15 
-            or romanized_kn_count >= 2 
-            or any(w in {"hege", "iddira", "chennagide", "namaskara", "kannadadalli", "kannada"} for w in words_lower)
+            romanized_kn_count / total_roman_words >= 0.15
+            or romanized_kn_count >= 2
+            or any(w in {"hege", "iddira", "chennagide", "namaskara", "kannadadalli", "kannada", "ivattu", "hogtidini", "madona"} for w in words_lower)
         ):
             is_mixed = True
             mode = "kn+en"
@@ -361,7 +533,50 @@ class MultilingualService:
                 language_label=label,
                 english_terms=english_words,
                 language_segments=segments,
-                detection_source="romanized_lexicon"
+                detection_source="romanized_lexicon",
+                asr_language=norm_stt or None,
+                asr_confidence=stt_confidence,
+                script_plausible=True,
+                recognition_uncertain=bool(stt_uncertain),
+                uncertainty_reason=uncertainty_reason,
+            )
+
+        # 4B. ASR audio language signal when transcript is Latin / code-mixed / phonetically transliterated
+        # Protects Telugu/Kannada/code-mixed voice turns from being forced to EN when STT output uses Latin tokens.
+        looks_pure_fluent_en = (
+            en_ratio >= 0.90
+            and len(words_lower) >= 3
+            and (english_anchor_hits / float(len(words_lower))) >= 0.45
+        )
+        if norm_stt in ("te", "kn") and (stt_confidence or 0.0) >= 0.55 and not looks_pure_fluent_en:
+            is_mixed = len(english_words) >= 1
+            mode = f"{norm_stt}+en" if is_mixed else f"pure_{norm_stt}"
+            label = (
+                ("తెలుగు + English" if is_mixed else "తెలుగు (Telugu)")
+                if norm_stt == "te"
+                else ("ಕನ್ನಡ + English" if is_mixed else "ಕನ್ನಡ (Kannada)")
+            )
+            segments = cls.extract_language_segments(clean, primary_lang=norm_stt)
+            return LanguageProfile(
+                language=norm_stt,
+                primary_language=norm_stt,
+                secondary_language="en" if is_mixed else None,
+                is_code_mixed=is_mixed,
+                confidence=round(float(stt_confidence or 0.75), 3),
+                mode=mode,
+                indic_script="telugu" if norm_stt == "te" else "kannada",
+                telugu_ratio=te_ratio,
+                kannada_ratio=kn_ratio,
+                english_ratio=en_ratio,
+                language_label=label,
+                english_terms=english_words,
+                language_segments=segments,
+                detection_source="asr_audio_language",
+                asr_language=norm_stt,
+                asr_confidence=stt_confidence,
+                script_plausible=True,
+                recognition_uncertain=bool(stt_uncertain),
+                uncertainty_reason=uncertainty_reason,
             )
 
         # Ambiguous short conversational acknowledgements (e.g. "ok", "sure", "yes", "thanks")
@@ -392,7 +607,9 @@ class MultilingualService:
                     language_label="తెలుగు + English",
                     english_terms=english_words,
                     language_segments=segments,
-                    detection_source="conversation_context"
+                    detection_source="conversation_context",
+                    asr_language=norm_stt or None,
+                    asr_confidence=stt_confidence,
                 )
             elif bool(re.search(cls.KANNADA_RANGE, last_user_text)) or any(w in cls.ROMANIZED_KANNADA_WORDS for w in last_user_text.lower().split()):
                 segments = cls.extract_language_segments(clean, primary_lang="kn")
@@ -410,7 +627,9 @@ class MultilingualService:
                     language_label="ಕನ್ನಡ + English",
                     english_terms=english_words,
                     language_segments=segments,
-                    detection_source="conversation_context"
+                    detection_source="conversation_context",
+                    asr_language=norm_stt or None,
+                    asr_confidence=stt_confidence,
                 )
 
         # 6. Default to English
@@ -429,7 +648,12 @@ class MultilingualService:
             language_label="English",
             english_terms=english_words,
             language_segments=segments,
-            detection_source="unicode_script" if en_ratio > 0.5 else "fallback"
+            detection_source="unicode_script" if en_ratio > 0.5 else "fallback",
+            asr_language=norm_stt or None,
+            asr_confidence=stt_confidence,
+            script_plausible=True,
+            recognition_uncertain=bool(stt_uncertain),
+            uncertainty_reason=uncertainty_reason,
         )
 
     @classmethod
@@ -467,6 +691,13 @@ class MultilingualService:
         """
         explicit_req = cls.detect_explicit_response_language_request(user_query)
         norm_manual = (manual_mode or "AUTO").upper().strip()
+        asr_meta = dict(
+            asr_language=input_profile.asr_language,
+            asr_confidence=input_profile.asr_confidence,
+            script_plausible=input_profile.script_plausible,
+            recognition_uncertain=input_profile.recognition_uncertain,
+            uncertainty_reason=input_profile.uncertainty_reason,
+        )
 
         # 1. Explicit request in the message
         if explicit_req:
@@ -482,7 +713,8 @@ class MultilingualService:
                     detection_source="explicit_request",
                     requested_output_language="en",
                     manual_mode=manual_mode,
-                    language_segments=input_profile.language_segments
+                    language_segments=input_profile.language_segments,
+                    **asr_meta,
                 )
             elif explicit_req == "te":
                 return LanguageProfile(
@@ -497,7 +729,8 @@ class MultilingualService:
                     detection_source="explicit_request",
                     requested_output_language="te",
                     manual_mode=manual_mode,
-                    language_segments=input_profile.language_segments
+                    language_segments=input_profile.language_segments,
+                    **asr_meta,
                 )
             elif explicit_req == "kn":
                 return LanguageProfile(
@@ -512,7 +745,8 @@ class MultilingualService:
                     detection_source="explicit_request",
                     requested_output_language="kn",
                     manual_mode=manual_mode,
-                    language_segments=input_profile.language_segments
+                    language_segments=input_profile.language_segments,
+                    **asr_meta,
                 )
 
         # 2. Manual Mode Override
@@ -527,7 +761,8 @@ class MultilingualService:
                 confidence=1.0,
                 detection_source="manual_override",
                 manual_mode="EN",
-                language_segments=input_profile.language_segments
+                language_segments=input_profile.language_segments,
+                **asr_meta,
             )
         elif norm_manual in ["TE", "TELUGU", "తెలుగు"]:
             return LanguageProfile(
@@ -541,7 +776,8 @@ class MultilingualService:
                 confidence=1.0,
                 detection_source="manual_override",
                 manual_mode="TE",
-                language_segments=input_profile.language_segments
+                language_segments=input_profile.language_segments,
+                **asr_meta,
             )
         elif norm_manual in ["KN", "KANNADA", "ಕನ್ನಡ"]:
             return LanguageProfile(
@@ -555,7 +791,8 @@ class MultilingualService:
                 confidence=1.0,
                 detection_source="manual_override",
                 manual_mode="KN",
-                language_segments=input_profile.language_segments
+                language_segments=input_profile.language_segments,
+                **asr_meta,
             )
 
         # 3. Default to input language profile

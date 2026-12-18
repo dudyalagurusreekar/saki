@@ -205,6 +205,9 @@ class GeminiEscalationEngine:
         Determines whether the request must be escalated to Gemini.
         Escalates ONLY when Saki attempted normal processing and genuinely cannot answer.
         """
+        if getattr(settings, "LOCAL_ONLY_MODE", True) or not getattr(settings, "ALLOW_CLOUD_FALLBACK", False):
+            return False, "LOCAL_ONLY_MODE_DISABLED"
+
         if already_attempted:
             return False, "ALREADY_ESCALATED"
 
@@ -288,6 +291,9 @@ class GeminiEscalationEngine:
         Returns (gemini_response_text, status, latency_ms).
         """
         t0 = time.time()
+        if getattr(settings, "LOCAL_ONLY_MODE", True) or not getattr(settings, "ALLOW_CLOUD_FALLBACK", False):
+            return None, "LOCAL_ONLY_MODE_DISABLED", round((time.time() - t0) * 1000, 2)
+
         api_key = settings.GEMINI_API_KEY
         if not api_key or api_key == "your_gemini_api_key_here":
             return None, "GEMINI_NOT_CONFIGURED", round((time.time() - t0) * 1000, 2)

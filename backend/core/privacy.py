@@ -88,6 +88,7 @@ class PrivacyDecision(BaseModel):
 # Secrets: API keys, JWT, Bearer tokens, private keys, passwords, credentials
 SECRET_PATTERNS = [
     (r"AIzaSy[A-Za-z0-9_-]{33}", "GOOGLE_API_KEY"),
+    (r"AQ\.[A-Za-z0-9._-]{20,}", "GOOGLE_CLOUD_API_KEY"),
     (r"sk-[A-Za-z0-9_-]{20,}", "OPENAI_API_KEY"),
     (r"ghp_[A-Za-z0-9]{36}", "GITHUB_PAT"),
     (r"gho_[A-Za-z0-9]{36}", "GITHUB_OAUTH_TOKEN"),

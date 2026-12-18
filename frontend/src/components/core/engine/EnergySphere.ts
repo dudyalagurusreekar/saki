@@ -95,7 +95,9 @@ export class EnergySphere {
     // -------------------------------------------------------------
     ctx.globalCompositeOperation = "lighter";
 
-    const outerGlowRadius = coreRadius * (2.8 + profile.glowIntensityMultiplier * 0.6);
+    // Clamp outer halo strictly inside canvas half-dimension so high-intensity states never touch edges
+    const maxSafeHalo = Math.max(coreRadius * 1.8, Math.min(centerX, centerY) * 0.92);
+    const outerGlowRadius = Math.min(maxSafeHalo, coreRadius * (2.6 + profile.glowIntensityMultiplier * 0.5));
     const outerGrad = ctx.createRadialGradient(0, 0, coreRadius * 0.2, 0, 0, outerGlowRadius);
     outerGrad.addColorStop(0, rgbaToString(profile.primaryColor, 0.42 * dynamicGlow));
     outerGrad.addColorStop(0.35, rgbaToString(profile.secondaryColor, 0.24 * dynamicGlow));

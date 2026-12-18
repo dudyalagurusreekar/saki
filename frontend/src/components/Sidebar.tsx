@@ -28,8 +28,8 @@ interface SidebarProps {
   isVoiceActive?: boolean;
   activeProject?: string;
   theme?: SakiTheme;
-  activeView?: "chat" | "core";
-  onSelectView?: (v: "chat" | "core") => void;
+  activeView?: "chat" | "core" | "voice" | "avatar";
+  onSelectView?: (v: "chat" | "voice" | "avatar") => void;
 }
 
 export default function Sidebar({
@@ -220,16 +220,16 @@ export default function Sidebar({
             )}
           </button>
 
-          {/* Primary View Switcher Navigation */}
+          {/* Primary View Switcher Navigation: Chat, Voice, Avatar */}
           {onSelectView && (
-            <div className="grid grid-cols-2 gap-1 mt-2 pt-2 border-t border-cyan-500/10">
+            <div className="grid grid-cols-3 gap-1 mt-2 pt-2 border-t border-cyan-500/10">
               <button
                 type="button"
                 onClick={() => {
                   onSelectView("chat");
                   if (typeof window !== "undefined" && window.innerWidth < 1024) onClose();
                 }}
-                className={`py-1.5 px-2 rounded-lg font-mono text-[11px] font-bold transition flex items-center justify-center gap-1.5 border ${
+                className={`py-1.5 px-1.5 rounded-lg font-mono text-[10px] font-bold transition flex items-center justify-center gap-1 border ${
                   activeView === "chat"
                     ? isNight
                       ? "bg-cyan-950/70 text-cyan-300 border-cyan-500/40 shadow-[0_0_8px_rgba(56,189,248,0.2)]"
@@ -238,7 +238,7 @@ export default function Sidebar({
                       ? "border-transparent text-slate-400 hover:text-white hover:bg-slate-800/60"
                       : "border-transparent text-slate-600 hover:text-slate-900 hover:bg-white/80"
                 }`}
-                title="Chat Workspace (ChatGPT Style)"
+                title="Chat Workspace (Text Conversation)"
               >
                 <span>💬</span>
                 {!isCollapsed && <span>Chat</span>}
@@ -246,11 +246,11 @@ export default function Sidebar({
               <button
                 type="button"
                 onClick={() => {
-                  onSelectView("core");
+                  onSelectView("voice");
                   if (typeof window !== "undefined" && window.innerWidth < 1024) onClose();
                 }}
-                className={`py-1.5 px-2 rounded-lg font-mono text-[11px] font-bold transition flex items-center justify-center gap-1.5 border ${
-                  activeView === "core"
+                className={`py-1.5 px-1.5 rounded-lg font-mono text-[10px] font-bold transition flex items-center justify-center gap-1 border ${
+                  activeView === "core" || activeView === "voice"
                     ? isNight
                       ? "bg-cyan-950/70 text-cyan-300 border-cyan-500/40 shadow-[0_0_8px_rgba(56,189,248,0.2)]"
                       : "bg-sky-500 text-white border-sky-600 shadow-xs"
@@ -258,10 +258,30 @@ export default function Sidebar({
                       ? "border-transparent text-slate-400 hover:text-cyan-300 hover:bg-slate-800/60"
                       : "border-transparent text-slate-600 hover:text-sky-800 hover:bg-white/80"
                 }`}
-                title="Dedicated Saki Core Interface (Pure Black)"
+                title="Voice Assistant (Saki Core Voice)"
               >
-                <span>⚛️</span>
-                {!isCollapsed && <span>Core</span>}
+                <span>🎙️</span>
+                {!isCollapsed && <span>Voice</span>}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectView("avatar");
+                  if (typeof window !== "undefined" && window.innerWidth < 1024) onClose();
+                }}
+                className={`py-1.5 px-1.5 rounded-lg font-mono text-[10px] font-bold transition flex items-center justify-center gap-1 border ${
+                  activeView === "avatar"
+                    ? isNight
+                      ? "bg-fuchsia-950/80 text-fuchsia-300 border-fuchsia-500/50 shadow-[0_0_10px_rgba(217,70,239,0.3)]"
+                      : "bg-fuchsia-600 text-white border-fuchsia-700 shadow-xs"
+                    : isNight
+                      ? "border-transparent text-slate-400 hover:text-fuchsia-300 hover:bg-slate-800/60"
+                      : "border-transparent text-slate-600 hover:text-fuchsia-800 hover:bg-white/80"
+                }`}
+                title="Immersive 3D Avatar Experience (Live Room Call)"
+              >
+                <span>🌸</span>
+                {!isCollapsed && <span>Avatar</span>}
               </button>
             </div>
           )}

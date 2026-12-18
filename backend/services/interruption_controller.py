@@ -197,8 +197,16 @@ class InterruptionController:
             self._last_interruption_timestamp = now
             self._consecutive_speech_chunks = 0
 
-            # 1. Stop active speech synthesis and halt in-memory playback immediately (<30ms)
+            # 1. Stop active speech synthesis, halt in-memory playback immediately (<30ms),
+            #    and cancel in-flight LLM/TTS turns so newer utterances never block behind stale ones.
             tts_service.cancel_active_speech()
+            try:
+                from backend.services.conversation.pipeline import unified_turn_pipeline
+                from backend.services.audio import active_speech_tracker
+                unified_turn_pipeline.cancel_conversation_turns(conversation_id)
+                active_speech_tracker.stop_speech()
+            except Exception:
+                pass
 
             reaction_ms = (time.perf_counter() - t0) * 1000.0
 
@@ -239,7 +247,7 @@ class InterruptionController:
                 except Exception:
                     pass
 
-                # 4. Transition to SakiState.LISTENING
+                # 4. Transition to SakiState.LISTENING + notify avatar context engine
                 try:
                     saki_event_manager.transition(
                         conversation_id=conversation_id,
@@ -251,6 +259,21 @@ class InterruptionController:
                             "interrupted": True,
                             "reaction_latency_ms": round(reaction_ms, 2)
                         }
+                    )
+                except Exception:
+                    pass
+                try:
+                    from backend.services.context_behavior_engine import context_behavior_engine
+                    from backend.services.audio.avatar_websocket import avatar_stream_manager
+                    context_behavior_engine.on_interrupted(
+                        conversation_id=conversation_id,
+                        turn_id=req_id,
+                        reason=reason,
+                    )
+                    avatar_stream_manager.sync_broadcast(
+                        "avatar.interrupted",
+                        {"turn_id": req_id, "conversation_id": conversation_id, "reason": reason},
+                        conversation_id=conversation_id,
                     )
                 except Exception:
                     pass

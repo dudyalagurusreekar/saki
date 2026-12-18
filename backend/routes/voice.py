@@ -9,10 +9,13 @@ from fastapi import APIRouter, HTTPException, Response, Query, status
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
 
-from backend.services.tts_service import tts_service, normalize_text_for_speech, KokoroTTSProvider
+from backend.services.tts_service import tts_service, normalize_text_for_speech, KokoroTTSProvider, indic_to_phonetic_latin
 from backend.services.stt_service import stt_service
 from backend.services.voice_orchestrator import voice_orchestrator
 from backend.services.interruption_controller import interruption_controller
+from backend.services.context_behavior_engine import context_behavior_engine
+from backend.services.audio.phoneme_aligner import phoneme_viseme_aligner
+from backend.services.audio.trajectory_generator import viseme_trajectory_generator
 from backend.models.schemas import (
     STTTranscribeRequestSchema,
     STTTranscribeResponseSchema,
@@ -36,6 +39,7 @@ class SpeakRequest(BaseModel):
     voice: Optional[str] = Field("af_heart", description="Selected voice identifier (e.g. af_heart, af_bella)")
     speed: Optional[float] = Field(1.0, ge=0.5, le=2.0, description="Speech rate multiplier")
     conversation_id: Optional[str] = Field("default-session", description="Associated conversation ID")
+    language: Optional[str] = Field("auto", description="Target language (auto, en, te, kn)")
 
 
 class VoiceSettingsUpdate(BaseModel):
@@ -59,7 +63,8 @@ def speak(req: SpeakRequest):
             text=req.text,
             voice=req.voice,
             speed=req.speed,
-            conversation_id=req.conversation_id or "default-session"
+            conversation_id=req.conversation_id or "default-session",
+            language=req.language or "auto",
         )
 
         headers = {
@@ -82,22 +87,39 @@ def speak(req: SpeakRequest):
 @router.post("/voice/synthesize")
 def synthesize_json(req: SpeakRequest):
     """
-    Synthesizes speech and returns Base64-encoded WAV with full telemetry payload in JSON format.
+    Synthesizes speech and returns Base64-encoded WAV with full telemetry and 60 FPS viseme trajectory.
     """
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Text cannot be empty.")
 
     try:
+        conv_id = req.conversation_id or "default-session"
         result = tts_service.synthesize_response(
             text=req.text,
             voice=req.voice,
             speed=req.speed,
-            conversation_id=req.conversation_id or "default-session"
+            conversation_id=conv_id,
+            language=req.language or "auto",
+        )
+
+        chunk_id = f"tts_{conv_id}_{int(result.duration_seconds * 1000)}_{len(result.audio_bytes)}"
+        phonetic_align_text = indic_to_phonetic_latin(req.text)
+        frames = phoneme_viseme_aligner.align(
+            text=phonetic_align_text or req.text,
+            audio_bytes=result.audio_bytes,
+            sample_rate=result.sample_rate or 24000,
+            chunk_id=chunk_id,
+        )
+        trajectory = viseme_trajectory_generator.generate_trajectory(
+            frames=frames,
+            total_duration=result.duration_seconds,
+            chunk_id=chunk_id,
         )
 
         b64_audio = base64.b64encode(result.audio_bytes).decode('utf-8')
         telemetry = result.to_dict()
         telemetry["audio_base64"] = f"data:audio/wav;base64,{b64_audio}"
+        telemetry["viseme_trajectory"] = trajectory.to_dict()
 
         return telemetry
     except Exception as e:
@@ -134,8 +156,15 @@ def play_speech_locally(req: SpeakRequest):
 
 @router.post("/voice/stop")
 def stop_speech():
-    """Cancels any active in-progress speech generation and halts audio playback immediately."""
+    """Cancels any active in-progress speech generation, active turns, and audio playback immediately."""
     tts_service.cancel_active_speech()
+    try:
+        from backend.services.conversation.pipeline import unified_turn_pipeline
+        from backend.services.audio import active_speech_tracker
+        unified_turn_pipeline.cancel_conversation_turns(None)
+        active_speech_tracker.stop_speech()
+    except Exception:
+        pass
     return {"status": "stopped", "message": "Active speech generation and playback cancelled"}
 
 
@@ -278,14 +307,82 @@ def execute_voice_turn(req: VoiceTurnRequestSchema):
         conversation_id=req.conversation_id or "voice-session",
         voice=req.voice or "af_heart",
         speed=req.speed or 1.0,
-        play_locally=req.play_locally
+        play_locally=req.play_locally,
+        request_id=req.turn_id,
+        language=req.language or "auto",
+        language_mode=req.language_mode or "AUTO",
     )
+
+    conv_id = turn_res.conversation_id or req.conversation_id or "voice-session"
+    viseme_traj_dict: Optional[Dict[str, Any]] = None
+    if turn_res.audio_bytes and len(turn_res.audio_bytes) > 44:
+        try:
+            chunk_id = f"vturn_{conv_id}_{turn_res.request_id}"
+            audio_sr = int(getattr(turn_res, "audio_sample_rate", 0) or 0)
+            if audio_sr <= 0:
+                try:
+                    import io as _io, wave as _wave
+                    with _wave.open(_io.BytesIO(turn_res.audio_bytes), "rb") as _wf:
+                        audio_sr = int(_wf.getframerate() or 24000)
+                except Exception:
+                    audio_sr = 24000
+            dur_sec = turn_res.audio_duration_sec if turn_res.audio_duration_sec > 0 else max(0.3, (len(turn_res.audio_bytes) - 44) / float(max(1, audio_sr) * 2))
+            phonetic_align = indic_to_phonetic_latin(turn_res.response_text or "")
+            v_frames = phoneme_viseme_aligner.align(
+                text=phonetic_align or turn_res.response_text or "",
+                audio_bytes=turn_res.audio_bytes,
+                sample_rate=audio_sr,
+                chunk_id=chunk_id,
+            )
+            viseme_traj_dict = viseme_trajectory_generator.generate_trajectory(
+                frames=v_frames,
+                total_duration=dur_sec,
+                chunk_id=chunk_id,
+            ).to_dict()
+            viseme_traj_dict["turn_id"] = turn_res.request_id
+        except Exception:
+            viseme_traj_dict = None
+
+    behavior_dict: Optional[Dict[str, Any]] = None
+    if not turn_res.interrupted:
+        try:
+            if isinstance(getattr(turn_res, "behavior_command", None), dict) and turn_res.behavior_command:
+                behavior_dict = dict(turn_res.behavior_command)
+                ctx = context_behavior_engine.get_context(conv_id)
+                behavior_dict.setdefault("posture", ctx.posture)
+                behavior_dict.setdefault("interaction_target", ctx.interaction_target)
+                behavior_dict.setdefault("state", "SPEAKING")
+            else:
+                interaction = context_behavior_engine.resolve_environment_interaction(turn_res.transcript or "")
+                if interaction:
+                    cmd = context_behavior_engine.trigger_environment_interaction(
+                        interaction=interaction,
+                        conversation_id=conv_id,
+                        query=turn_res.transcript or "",
+                    )
+                else:
+                    cmd = context_behavior_engine.on_speech_started(
+                        conversation_id=conv_id,
+                        turn_id=turn_res.request_id,
+                        query=turn_res.transcript or turn_res.response_text or "",
+                        intent=getattr(turn_res, "semantic_intent", "") or turn_res.task_type or "explain",
+                        emotion=getattr(turn_res, "emotion", "friendly") or "friendly",
+                    )
+                if cmd:
+                    behavior_dict = cmd.to_dict()
+                    behavior_dict["posture"] = context_behavior_engine.get_context(conv_id).posture
+                    behavior_dict["interaction_target"] = context_behavior_engine.get_context(conv_id).interaction_target
+            if behavior_dict is not None:
+                behavior_dict["turn_id"] = turn_res.request_id
+        except Exception:
+            behavior_dict = None
 
     return VoiceTurnResponseSchema(
         transcript=turn_res.transcript,
         response_text=turn_res.response_text,
         conversation_id=turn_res.conversation_id,
         request_id=turn_res.request_id,
+        turn_id=turn_res.request_id,
         selected_model=turn_res.selected_model,
         task_type=turn_res.task_type,
         conversation_mode=turn_res.conversation_mode,
@@ -298,6 +395,7 @@ def execute_voice_turn(req: VoiceTurnRequestSchema):
         audio_duration_sec=turn_res.audio_duration_sec,
         voice_used=turn_res.voice_used,
         tts_provider=turn_res.tts_provider,
+        asr_metadata=getattr(turn_res, "asr_metadata", {}) or {},
         latencies=VoiceTurnLatenciesSchema(
             stt_latency_ms=turn_res.stt_latency_ms,
             llm_latency_ms=turn_res.llm_latency_ms,
@@ -307,6 +405,8 @@ def execute_voice_turn(req: VoiceTurnRequestSchema):
         memory_count=turn_res.memory_count,
         interrupted=turn_res.interrupted,
         interrupted_at_sec=turn_res.interrupted_at_sec,
+        viseme_trajectory=viseme_traj_dict,
+        behavior=behavior_dict,
         success=turn_res.success,
         error=turn_res.error
     )

@@ -57,7 +57,10 @@ export class AudioAnalyzer {
   private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private gainNode: GainNode | null = null;
-  private sourceNode: AudioNode | null = null;
+  private micSourceNode: AudioNode | null = null;
+  private playbackSourceNode: AudioNode | null = null;
+  private activeMediaStream: MediaStream | null = null;
+  private activeMediaElement: HTMLMediaElement | null = null;
   private config: AudioAnalyzerConfig;
 
   private freqData: Uint8Array<ArrayBuffer> | null = null;
@@ -117,15 +120,15 @@ export class AudioAnalyzer {
 
   /**
    * Connects an HTMLAudioElement (e.g. Kokoro TTS playback) to the analyzer and speaker graph.
+   * Uses a dedicated playbackSourceNode so mic standby never disconnects speaker audio.
    */
   public connectAudioElement(audioElement: HTMLMediaElement): boolean {
     if (!this.ensureContext() || !this.ctx || !this.analyser || !this.gainNode) return false;
 
     try {
-      // Disconnect prior source if active
-      if (this.sourceNode) {
+      if (this.playbackSourceNode) {
         try {
-          this.sourceNode.disconnect();
+          this.playbackSourceNode.disconnect();
         } catch {
           // ignore disconnect error on unattached node
         }
@@ -135,7 +138,8 @@ export class AudioAnalyzer {
       // Connect to analyser for visualization AND to gainNode for audible speaker playback
       source.connect(this.analyser);
       source.connect(this.gainNode);
-      this.sourceNode = source;
+      this.playbackSourceNode = source;
+      this.activeMediaElement = audioElement;
       this.isConnected = true;
 
       // Resume context if suspended
@@ -152,15 +156,15 @@ export class AudioAnalyzer {
 
   /**
    * Connects a MediaStream (e.g. microphone input) to the analyzer strictly for visual metrics.
-   * Microphones are NEVER connected to GainNode or AudioDestinationNode.
+   * Microphones are NEVER connected to GainNode or AudioDestinationNode, and never disconnect TTS playback.
    */
   public connectMediaStream(stream: MediaStream): boolean {
     if (!this.ensureContext() || !this.ctx || !this.analyser) return false;
 
     try {
-      if (this.sourceNode) {
+      if (this.micSourceNode) {
         try {
-          this.sourceNode.disconnect();
+          this.micSourceNode.disconnect();
         } catch {
           // ignore
         }
@@ -169,7 +173,8 @@ export class AudioAnalyzer {
       const source = this.ctx.createMediaStreamSource(stream);
       // Connect ONLY to analyser for visual frequency/energy metrics (NO path to destination/speakers)
       source.connect(this.analyser);
-      this.sourceNode = source;
+      this.micSourceNode = source;
+      this.activeMediaStream = stream;
       this.isConnected = true;
 
       if (this.ctx.state === "suspended") {
@@ -192,7 +197,9 @@ export class AudioAnalyzer {
 
     try {
       node.connect(this.analyser);
-      this.sourceNode = node;
+      this.playbackSourceNode = node;
+      this.activeMediaStream = null;
+      this.activeMediaElement = null;
       this.isConnected = true;
       return true;
     } catch (err) {
@@ -202,16 +209,42 @@ export class AudioAnalyzer {
   }
 
   /**
-   * Disconnects active audio input node.
+   * Disconnects the active mic stream source only if it matches the given MediaStream.
+   */
+  public disconnectStreamIfMatches(stream: MediaStream | null): void {
+    if (stream && this.activeMediaStream === stream) {
+      if (this.micSourceNode) {
+        try {
+          this.micSourceNode.disconnect();
+        } catch {}
+        this.micSourceNode = null;
+      }
+      this.activeMediaStream = null;
+      this.isConnected = Boolean(this.playbackSourceNode);
+    }
+  }
+
+  /**
+   * Disconnects the active playback source only if it matches the given HTMLMediaElement.
+   */
+  public disconnectElementIfMatches(audioElement: HTMLMediaElement | null): void {
+    if (audioElement && this.activeMediaElement === audioElement) {
+      this.disconnectSource();
+    }
+  }
+
+  /**
+   * Disconnects active TTS playback audio node cleanly without touching active mic standby stream.
    */
   public disconnectSource(): void {
-    if (this.sourceNode) {
+    if (this.playbackSourceNode) {
       try {
-        this.sourceNode.disconnect();
+        this.playbackSourceNode.disconnect();
       } catch {}
-      this.sourceNode = null;
+      this.playbackSourceNode = null;
     }
-    this.isConnected = false;
+    this.activeMediaElement = null;
+    this.isConnected = Boolean(this.micSourceNode);
   }
 
   /**
@@ -381,11 +414,19 @@ export class AudioAnalyzer {
   }
 
   /**
-   * Resumes the Web Audio context when tab becomes visible.
+   * Resumes the Web Audio context when tab becomes visible or user triggers audio.
    */
   public resume(): void {
     if (this.ctx && this.ctx.state === "suspended") {
       this.ctx.resume().catch(() => {});
+    }
+  }
+
+  public async resumeAsync(): Promise<void> {
+    if (this.ctx && this.ctx.state === "suspended") {
+      try {
+        await this.ctx.resume();
+      } catch {}
     }
   }
 

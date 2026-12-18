@@ -9,6 +9,8 @@ interface TopBarProps {
   onToggleSidebar: () => void;
   isBrainOpen: boolean;
   onToggleBrain: () => void;
+  isAvatarVisible?: boolean;
+  onToggleAvatar?: () => void;
   healthStatus?: "Online" | "Degraded" | "Offline";
   mode?: string;
   activeProject?: string;
@@ -17,8 +19,8 @@ interface TopBarProps {
   detectedLanguage?: string | null;
   isVoiceActive?: boolean;
   onToggleVoice?: () => void;
-  activeView?: "chat" | "core";
-  onSelectView?: (v: "chat" | "core") => void;
+  activeView?: "chat" | "core" | "voice" | "avatar";
+  onSelectView?: (v: "chat" | "voice" | "avatar") => void;
 }
 
 export default function TopBar({
@@ -28,6 +30,8 @@ export default function TopBar({
   onToggleSidebar,
   isBrainOpen,
   onToggleBrain,
+  isAvatarVisible = true,
+  onToggleAvatar,
   healthStatus = "Online",
   mode = "casual",
   activeProject,
@@ -234,16 +238,16 @@ export default function TopBar({
                     ? "text-slate-400 hover:text-slate-200"
                     : "text-slate-600 hover:text-slate-900"
               }`}
-              title="Switch to Full Chat Workspace"
+              title="Switch to Chat Workspace"
             >
               <span>💬</span>
               <span>Chat</span>
             </button>
             <button
               type="button"
-              onClick={() => onSelectView("core")}
+              onClick={() => onSelectView("voice")}
               className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold transition flex items-center gap-1.5 ${
-                activeView === "core"
+                activeView === "core" || activeView === "voice"
                   ? isNight
                     ? "bg-cyan-950/80 text-cyan-300 border border-cyan-500/40 shadow-[0_0_8px_rgba(56,189,248,0.25)]"
                     : "bg-sky-500 text-white shadow-xs"
@@ -251,10 +255,27 @@ export default function TopBar({
                     ? "text-slate-400 hover:text-cyan-300"
                     : "text-slate-600 hover:text-sky-800"
               }`}
-              title="Switch to Dedicated Saki Core View"
+              title="Switch to Voice Assistant (Saki Core)"
             >
-              <span>⚛️</span>
-              <span>Saki Core</span>
+              <span>🎙️</span>
+              <span>Voice</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectView("avatar")}
+              className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold transition flex items-center gap-1.5 ${
+                activeView === "avatar"
+                  ? isNight
+                    ? "bg-fuchsia-950/80 text-fuchsia-300 border border-fuchsia-500/50 shadow-[0_0_10px_rgba(217,70,239,0.3)]"
+                    : "bg-fuchsia-600 text-white shadow-xs"
+                  : isNight
+                    ? "text-slate-400 hover:text-fuchsia-300"
+                    : "text-slate-600 hover:text-fuchsia-800"
+              }`}
+              title="Switch to Immersive 3D Avatar Experience"
+            >
+              <span>🌸</span>
+              <span>Avatar</span>
             </button>
           </div>
         )}

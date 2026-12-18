@@ -14,21 +14,19 @@ Core Responsibilities:
 
 import os
 import io
+import re
 import time
 import threading
+import importlib.util
 from typing import Optional, Dict, Any, List, Union, Tuple
 from dataclasses import dataclass, field
 
 import numpy as np
 import soundfile as sf
 
-# Faster-Whisper
-try:
-    from faster_whisper import WhisperModel
-    FASTER_WHISPER_AVAILABLE = True
-except Exception:
-    WhisperModel = None
-    FASTER_WHISPER_AVAILABLE = False
+# Faster-Whisper (lazy-imported in initialize() to avoid ~5s backend startup penalty)
+WhisperModel: Any = None
+FASTER_WHISPER_AVAILABLE = importlib.util.find_spec("faster_whisper") is not None
 
 # Hardware monitoring
 try:
@@ -62,6 +60,15 @@ class STTTranscriptionResult:
     compute_type: str = "int8"
     word_count: int = 0
     segments: List[Dict[str, Any]] = field(default_factory=list)
+    avg_logprob: Optional[float] = None
+    no_speech_prob: Optional[float] = None
+    detected_script: str = "empty"
+    script_plausible: bool = True
+    is_uncertain: bool = False
+    uncertainty_reason: Optional[str] = None
+    specialist_attempted: bool = False
+    selected_candidate_model: Optional[str] = None
+    candidates: List[Dict[str, Any]] = field(default_factory=list)
     success: bool = True
     error: Optional[str] = None
 
@@ -78,6 +85,15 @@ class STTTranscriptionResult:
             "compute_type": self.compute_type,
             "word_count": self.word_count,
             "segments_count": len(self.segments),
+            "avg_logprob": round(self.avg_logprob, 3) if self.avg_logprob is not None else None,
+            "no_speech_prob": round(self.no_speech_prob, 3) if self.no_speech_prob is not None else None,
+            "detected_script": self.detected_script,
+            "script_plausible": self.script_plausible,
+            "is_uncertain": self.is_uncertain,
+            "uncertainty_reason": self.uncertainty_reason,
+            "specialist_attempted": self.specialist_attempted,
+            "selected_candidate_model": self.selected_candidate_model,
+            "candidates": list(self.candidates),
             "success": self.success,
             "error": self.error
         }
@@ -116,6 +132,331 @@ class STTTelemetry:
         }
 
 
+def _analyze_transcript_script(transcript: str) -> Dict[str, Any]:
+    """Counts supported vs implausible scripts and repetition artifacts in an STT transcript."""
+    clean = (transcript or "").strip()
+    if not clean:
+        return {
+            "detected_script": "empty",
+            "te_chars": 0,
+            "kn_chars": 0,
+            "latin_chars": 0,
+            "implausible_chars": 0,
+            "unexpected_scripts": [],
+            "has_repetition_loop": False,
+            "is_punctuation_only": True,
+        }
+
+    te_chars = sum(1 for ch in clean if "\u0C00" <= ch <= "\u0C7F")
+    kn_chars = sum(1 for ch in clean if "\u0C80" <= ch <= "\u0CFF")
+    latin_chars = sum(1 for ch in clean if ("a" <= ch <= "z") or ("A" <= ch <= "Z"))
+
+    script_ranges = {
+        "arabic": ("\u0600", "\u06FF"),
+        "devanagari": ("\u0900", "\u097F"),
+        "bengali": ("\u0980", "\u09FF"),
+        "gurmukhi": ("\u0A00", "\u0A7F"),
+        "gujarati": ("\u0A80", "\u0AFF"),
+        "odia": ("\u0B00", "\u0B7F"),
+        "tamil": ("\u0B80", "\u0BFF"),
+        "malayalam": ("\u0D00", "\u0D7F"),
+        "cyrillic": ("\u0400", "\u04FF"),
+        "cjk": ("\u4E00", "\u9FFF"),
+    }
+    unexpected_counts: Dict[str, int] = {}
+    implausible_chars = 0
+    for ch in clean:
+        if ch == "\ufffd":
+            unexpected_counts["replacement_char"] = unexpected_counts.get("replacement_char", 0) + 1
+            implausible_chars += 1
+            continue
+        for s_name, (lo, hi) in script_ranges.items():
+            if lo <= ch <= hi:
+                unexpected_counts[s_name] = unexpected_counts.get(s_name, 0) + 1
+                implausible_chars += 1
+                break
+
+    alnum_chars = [ch for ch in clean if ch.isalnum() or ("\u0C00" <= ch <= "\u0CFF")]
+    is_punctuation_only = len(alnum_chars) == 0
+
+    # Repetition loop check (e.g. "ಕಾರಿಕಿಕಿಕಾ..." or "రేను, రేను, రేను, రేను")
+    tokens = [t.strip(".,!?:;\"'()-।") for t in clean.split() if t.strip(".,!?:;\"'()-।")]
+    has_repetition_loop = False
+    if len(tokens) >= 4:
+        unique_ratio = len({t.lower() for t in tokens}) / float(len(tokens))
+        if unique_ratio < 0.35:
+            has_repetition_loop = True
+        for i in range(len(tokens) - 2):
+            if tokens[i].lower() == tokens[i + 1].lower() == tokens[i + 2].lower():
+                has_repetition_loop = True
+                break
+    compact = re.sub(r"\s+", "", clean)
+    if len(compact) >= 12:
+        if len(set(compact)) / float(len(compact)) < 0.25:
+            has_repetition_loop = True
+        elif re.search(r"(.{2,6})\1{3,}", compact):
+            has_repetition_loop = True
+
+    if implausible_chars > 0:
+        detected_script = "implausible"
+    elif is_punctuation_only:
+        detected_script = "empty"
+    elif te_chars > 0 and latin_chars >= 2:
+        detected_script = "mixed_te_en"
+    elif kn_chars > 0 and latin_chars >= 2:
+        detected_script = "mixed_kn_en"
+    elif te_chars > 0:
+        detected_script = "telugu"
+    elif kn_chars > 0:
+        detected_script = "kannada"
+    elif latin_chars > 0:
+        detected_script = "latin"
+    else:
+        detected_script = "empty"
+
+    return {
+        "detected_script": detected_script,
+        "te_chars": te_chars,
+        "kn_chars": kn_chars,
+        "latin_chars": latin_chars,
+        "implausible_chars": implausible_chars,
+        "unexpected_scripts": sorted(unexpected_counts.keys()),
+        "has_repetition_loop": has_repetition_loop,
+        "is_punctuation_only": is_punctuation_only,
+    }
+
+
+def assess_transcript_plausibility(
+    transcript: str,
+    detected_language: str,
+    expected_hint: Optional[str] = None,
+    segments: Optional[List[Dict[str, Any]]] = None,
+    language_probability: float = 1.0,
+) -> Dict[str, Any]:
+    """
+    Validates whether an ASR transcript has a plausible script and decoding quality.
+    Never treats language_probability == 1.0 alone as proof that script/text is accurate.
+    """
+    seg_list = segments or []
+    avg_logprobs = [float(s["avg_logprob"]) for s in seg_list if s.get("avg_logprob") is not None]
+    no_speech_probs = [float(s["no_speech_prob"]) for s in seg_list if s.get("no_speech_prob") is not None]
+    mean_logprob = sum(avg_logprobs) / len(avg_logprobs) if avg_logprobs else None
+    mean_no_speech = sum(no_speech_probs) / len(no_speech_probs) if no_speech_probs else None
+
+    info = _analyze_transcript_script(transcript)
+    norm_det = (detected_language or "en").lower().strip()
+    norm_hint = (expected_hint or "").lower().strip()
+    if norm_hint in ("", "auto"):
+        norm_hint = ""
+    target_lang = norm_hint or norm_det
+
+    reasons: List[str] = []
+    script_plausible = True
+    is_uncertain = False
+
+    if info["implausible_chars"] > 0:
+        script_plausible = False
+        is_uncertain = True
+        reasons.append(f"unexpected_script:{','.join(info['unexpected_scripts'])}")
+
+    if info["has_repetition_loop"]:
+        script_plausible = False
+        is_uncertain = True
+        reasons.append("repetition_loop")
+
+    if info["is_punctuation_only"]:
+        script_plausible = False
+        is_uncertain = True
+        reasons.append("empty_or_punctuation_only")
+
+    # Unsupported ASR proxy language (e.g., hi/ro/si/pa/nn instead of en/te/kn) at low/medium confidence
+    # must never be silently passed along as valid English.
+    if not norm_hint and norm_det not in ("en", "te", "kn"):
+        if float(language_probability) < 0.85 or info["implausible_chars"] > 0 or (mean_logprob is not None and mean_logprob < -0.90):
+            script_plausible = False
+            is_uncertain = True
+            reasons.append(f"unsupported_proxy_language:{norm_det}:{float(language_probability):.2f}")
+
+    if target_lang == "te" and info["kn_chars"] > 0 and info["te_chars"] == 0:
+        script_plausible = False
+        is_uncertain = True
+        reasons.append("script_mismatch_kannada_for_telugu")
+    elif target_lang == "kn" and info["te_chars"] > 0 and info["kn_chars"] == 0:
+        script_plausible = False
+        is_uncertain = True
+        reasons.append("script_mismatch_telugu_for_kannada")
+
+    # Latin-only transcript on explicit TE/KN audio or detected TE/KN with weak acoustic score -> uncertain
+    if target_lang in ("te", "kn") and info["detected_script"] == "latin":
+        # Code-mixed speech can yield valid Latin/English words, so only mark suspicious unless avg_logprob is weak
+        # or explicit TE/KN audio yielded non-word noise.
+        if mean_logprob is not None and mean_logprob < -1.05:
+            is_uncertain = True
+            reasons.append("latin_output_low_acoustic_logprob")
+
+    if mean_logprob is not None and mean_logprob < -1.35:
+        is_uncertain = True
+        reasons.append(f"very_low_avg_logprob:{mean_logprob:.2f}")
+
+    if mean_no_speech is not None and mean_no_speech > 0.78 and info["is_punctuation_only"]:
+        is_uncertain = True
+        reasons.append(f"high_no_speech_prob:{mean_no_speech:.2f}")
+
+    # Numeric score for comparing candidate recognizers objectively
+    score = 0.0
+    if script_plausible:
+        score += 5.0
+    if target_lang == "te" and info["te_chars"] > 0:
+        score += 3.0
+    elif target_lang == "kn" and info["kn_chars"] > 0:
+        score += 3.0
+    elif target_lang == "en" and info["latin_chars"] > 0 and info["te_chars"] == 0 and info["kn_chars"] == 0:
+        score += 2.5
+    if info["detected_script"] in ("mixed_te_en", "mixed_kn_en"):
+        score += 1.0
+    if mean_logprob is not None:
+        score += max(-3.0, min(1.0, mean_logprob + 1.0))
+    if mean_no_speech is not None:
+        score -= mean_no_speech * 1.5
+    if info["has_repetition_loop"]:
+        score -= 6.0
+    if info["implausible_chars"] > 0:
+        score -= 7.0
+    if info["is_punctuation_only"]:
+        score -= 5.0
+
+    return {
+        "detected_script": info["detected_script"],
+        "script_plausible": script_plausible,
+        "is_uncertain": is_uncertain,
+        "uncertainty_reason": ";".join(reasons) if reasons else None,
+        "avg_logprob": round(mean_logprob, 3) if mean_logprob is not None else None,
+        "no_speech_prob": round(mean_no_speech, 3) if mean_no_speech is not None else None,
+        "quality_score": round(score, 3),
+        "te_chars": info["te_chars"],
+        "kn_chars": info["kn_chars"],
+        "latin_chars": info["latin_chars"],
+        "language_probability": float(language_probability),
+    }
+
+
+class IndicConformerSpecialistRecognizer:
+    """
+    Offline specialist ASR engine using AI4Bharat IndicConformer INT8 ONNX via sherpa-onnx
+    (`models/asr/indicconformer/{tokens.txt, te/model.int8.onnx, kn/model.int8.onnx}`).
+    Strictly local-only: checks local ONNX weights or HuggingFace cache without network calls.
+    """
+
+    def __init__(self, repo_id: str = "ai4bharat/indic-conformer-600m-multilingual"):
+        self.repo_id = repo_id
+        self._checked = False
+        self._available = False
+        self._reason = "not_checked"
+        self._lock = threading.Lock()
+        self._recognizers: Dict[str, Any] = {}
+        root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        self.indic_dir = os.path.join(root_dir, "models", "asr", "indicconformer")
+        self.tokens_path = os.path.join(self.indic_dir, "tokens.txt")
+
+    def _model_path_for(self, language: str) -> str:
+        return os.path.join(self.indic_dir, language, "model.int8.onnx")
+
+    def is_language_ready(self, language: str) -> bool:
+        norm = (language or "").lower().strip()
+        if norm not in ("te", "kn"):
+            return False
+        if importlib.util.find_spec("sherpa_onnx") is None:
+            return False
+        return os.path.isfile(self.tokens_path) and os.path.isfile(self._model_path_for(norm))
+
+    def get_status(self) -> Dict[str, Any]:
+        ready_langs = [lang for lang in ("te", "kn") if self.is_language_ready(lang)]
+        if ready_langs:
+            self._checked = True
+            self._available = True
+            self._reason = "local_sherpa_onnx_ready"
+            return {
+                "repo_id": "NiranjanYadavIN/indicconformer-sherpa-onnx",
+                "available": True,
+                "reason": self._reason,
+                "languages": ready_langs,
+            }
+        if not self._checked:
+            self._checked = True
+            hf_home = os.environ.get("HF_HOME") or os.path.join(os.path.expanduser("~"), ".cache", "huggingface")
+            cache_dir = os.path.join(hf_home, "hub", f"models--{self.repo_id.replace('/', '--')}")
+            snap_dir = os.path.join(cache_dir, "snapshots")
+            has_local = os.path.isdir(snap_dir) and any(os.scandir(snap_dir))
+            if has_local:
+                self._available = True
+                self._reason = "local_cache_ready"
+            else:
+                self._available = False
+                self._reason = "gated_hf_auth_required_offline_unavailable"
+        return {"repo_id": self.repo_id, "available": self._available, "reason": self._reason}
+
+    def _get_recognizer(self, language: str) -> Optional[Any]:
+        norm = (language or "").lower().strip()
+        if not self.is_language_ready(norm):
+            return None
+        with self._lock:
+            if norm in self._recognizers:
+                return self._recognizers[norm]
+            import sherpa_onnx
+            rec = sherpa_onnx.OfflineRecognizer.from_nemo_ctc(
+                model=self._model_path_for(norm),
+                tokens=self.tokens_path,
+                num_threads=4,
+                decoding_method="greedy_search",
+            )
+            self._recognizers[norm] = rec
+            return rec
+
+    def transcribe(
+        self,
+        audio_samples: np.ndarray,
+        language: str,
+        language_probability: float = 0.90,
+    ) -> Optional[Dict[str, Any]]:
+        """Decodes 16kHz float32 waveform locally using IndicConformer INT8 ONNX."""
+        norm = (language or "").lower().strip()
+        rec = self._get_recognizer(norm)
+        if rec is None:
+            return None
+        # Add 80ms silence margins so initial/final CTC syllables are never clipped
+        pad = np.zeros(int(16000 * 0.08), dtype=np.float32)
+        padded = np.concatenate([pad, audio_samples.astype(np.float32), pad])
+        stream = rec.create_stream()
+        stream.accept_waveform(16000, padded)
+        rec.decode_stream(stream)
+        text = str(getattr(stream.result, "text", "") or "").strip()
+        dur_sec = max(0.1, len(audio_samples) / 16000.0)
+        seg_list = [{
+            "id": 0,
+            "start": 0.0,
+            "end": round(dur_sec, 3),
+            "text": text,
+            "avg_logprob": -0.25 if text else -1.5,
+            "no_speech_prob": 0.02 if text else 0.95,
+        }] if text else []
+        quality = assess_transcript_plausibility(
+            transcript=text,
+            detected_language=norm,
+            expected_hint=norm,
+            segments=seg_list,
+            language_probability=language_probability,
+        )
+        return {
+            "model_label": f"sherpa-onnx-indicconformer-{norm}",
+            "language_hint": norm,
+            "transcript": text,
+            "language": norm,
+            "language_probability": float(language_probability),
+            "segments": seg_list,
+            "quality": quality,
+        }
+
+
 class FasterWhisperSTTProvider:
     """
     Encapsulates faster-whisper neural speech recognition with CTranslate2 backend.
@@ -134,10 +475,93 @@ class FasterWhisperSTTProvider:
         self.cpu_threads = cpu_threads
 
         self._model: Optional[Any] = None
+        self._specialist_models: Dict[str, Any] = {}
+        self.indic_conformer = IndicConformerSpecialistRecognizer()
         self._is_initialized = False
         self._init_error: Optional[str] = None
         self._lock = threading.Lock()
         self.init_time_ms: float = 0.0
+
+    def _get_cached_candidate_model(self, model_size: str) -> Optional[Any]:
+        """Loads a locally cached faster-whisper candidate model without network access."""
+        global WhisperModel
+        if model_size == self.model_size and self._model is not None:
+            return self._model
+        if model_size in self._specialist_models:
+            return self._specialist_models[model_size]
+
+        hf_home = os.environ.get("HF_HOME") or os.path.join(os.path.expanduser("~"), ".cache", "huggingface")
+        cache_dir = os.path.join(hf_home, "hub", f"models--Systran--faster-whisper-{model_size}")
+        if not os.path.isdir(os.path.join(cache_dir, "snapshots")):
+            return None
+
+        if WhisperModel is None:
+            from faster_whisper import WhisperModel as _WhisperModel
+            WhisperModel = _WhisperModel
+
+        candidate = WhisperModel(
+            model_size,
+            device=self.device,
+            compute_type=self.compute_type,
+            cpu_threads=self.cpu_threads,
+            local_files_only=True,
+        )
+        self._specialist_models[model_size] = candidate
+        return candidate
+
+    def _execute_whisper_model(
+        self,
+        model: Any,
+        model_label: str,
+        audio_samples: np.ndarray,
+        language_hint: Optional[str],
+        beam_size: int,
+        temperature: float,
+        vad_filter: bool,
+    ) -> Dict[str, Any]:
+        """Runs a single local faster-whisper decode pass and assesses plausibility."""
+        segments_iter, info = model.transcribe(
+            audio_samples,
+            language=language_hint,
+            beam_size=beam_size,
+            temperature=temperature,
+            vad_filter=vad_filter,
+            condition_on_previous_text=False,
+        )
+        seg_list: List[Dict[str, Any]] = []
+        transcript_parts: List[str] = []
+        for seg in segments_iter:
+            text = seg.text.strip()
+            if text:
+                transcript_parts.append(text)
+                seg_list.append({
+                    "id": seg.id,
+                    "start": round(seg.start, 3),
+                    "end": round(seg.end, 3),
+                    "text": text,
+                    "avg_logprob": round(seg.avg_logprob, 3),
+                    "no_speech_prob": round(seg.no_speech_prob, 3),
+                })
+
+        full_transcript = " ".join(transcript_parts).strip()
+        det_lang = info.language if hasattr(info, "language") and info.language else (language_hint or "en")
+        lang_prob = float(info.language_probability) if hasattr(info, "language_probability") else 1.0
+        quality = assess_transcript_plausibility(
+            transcript=full_transcript,
+            detected_language=det_lang,
+            expected_hint=language_hint,
+            segments=seg_list,
+            language_probability=lang_prob,
+        )
+        return {
+            "model_label": model_label,
+            "language_hint": language_hint or "auto",
+            "transcript": full_transcript,
+            "language": det_lang,
+            "language_probability": lang_prob,
+            "segments": seg_list,
+            "quality": quality,
+        }
 
     def initialize(self) -> bool:
         """Loads the faster-whisper neural model into memory."""
@@ -149,26 +573,38 @@ class FasterWhisperSTTProvider:
                 self._init_error = "faster-whisper is not installed or available."
                 return False
 
+            global WhisperModel
             t0 = time.perf_counter()
+            local_only = os.environ.get("HF_HUB_OFFLINE", "").lower() in ("1", "true", "yes")
             try:
+                from backend.core.config import settings
+                local_only = local_only or bool(getattr(settings, "LOCAL_ONLY_MODE", False))
+            except Exception:
+                pass
+            try:
+                if WhisperModel is None:
+                    from faster_whisper import WhisperModel as _FWModel
+                    WhisperModel = _FWModel
                 self._model = WhisperModel(
                     self.model_size,
                     device=self.device,
                     compute_type=self.compute_type,
-                    cpu_threads=self.cpu_threads
+                    cpu_threads=self.cpu_threads,
+                    local_files_only=local_only,
                 )
                 self._is_initialized = True
                 self.init_time_ms = (time.perf_counter() - t0) * 1000.0
                 self._init_error = None
                 return True
             except Exception as e:
-                # Fallback to float32 if int8 is not supported
+                # Fallback to float32 if int8 is supported/unsupported cleanly
                 try:
                     self._model = WhisperModel(
                         self.model_size,
                         device=self.device,
                         compute_type="float32",
-                        cpu_threads=self.cpu_threads
+                        cpu_threads=self.cpu_threads,
+                        local_files_only=local_only,
                     )
                     self.compute_type = "float32"
                     self._is_initialized = True
@@ -186,7 +622,7 @@ class FasterWhisperSTTProvider:
     def transcribe(
         self,
         audio_input: Union[bytes, np.ndarray, Any],
-        language: str = "en",
+        language: Optional[str] = "auto",
         beam_size: int = 1,
         temperature: float = 0.0,
         vad_filter: bool = False
@@ -253,45 +689,238 @@ class FasterWhisperSTTProvider:
         # 3. Execute transcription under lock
         with self._lock:
             try:
-                segments_iter, info = self._model.transcribe(
-                    audio_samples,
-                    language=language if language != "auto" else None,
-                    beam_size=beam_size,
-                    temperature=temperature,
-                    vad_filter=vad_filter
-                )
+                norm_lang = (language or "auto").lower().strip()
+                whisper_lang = None if norm_lang in ("", "auto") else norm_lang
+                candidates_summary: List[Dict[str, Any]] = []
+                specialist_attempted = False
+                best_pass: Optional[Dict[str, Any]] = None
 
-                seg_list = []
-                transcript_parts = []
-                for seg in segments_iter:
-                    text = seg.text.strip()
-                    if text:
-                        transcript_parts.append(text)
-                        seg_list.append({
-                            "id": seg.id,
-                            "start": round(seg.start, 3),
-                            "end": round(seg.end, 3),
-                            "text": text,
-                            "avg_logprob": round(seg.avg_logprob, 3),
-                            "no_speech_prob": round(seg.no_speech_prob, 3)
+                def _append_cand(pass_obj: Dict[str, Any]) -> None:
+                    q = pass_obj["quality"]
+                    candidates_summary.append({
+                        "model": pass_obj["model_label"],
+                        "hint": pass_obj["language_hint"],
+                        "language": pass_obj["language"],
+                        "language_probability": round(pass_obj["language_probability"], 3),
+                        "detected_script": q["detected_script"],
+                        "script_plausible": q["script_plausible"],
+                        "is_uncertain": q["is_uncertain"],
+                        "quality_score": q["quality_score"],
+                        "avg_logprob": q["avg_logprob"],
+                        "uncertainty_reason": q["uncertainty_reason"],
+                        "transcript_preview": pass_obj["transcript"][:80],
+                    })
+
+                def _safe_detect_lid(model_obj: Any) -> Optional[Tuple[str, float, Dict[str, float]]]:
+                    fn = getattr(model_obj, "detect_language", None)
+                    if not callable(fn):
+                        return None
+                    try:
+                        det_l, det_p, all_p = fn(audio_samples)
+                        if not isinstance(det_l, str) or not isinstance(det_p, (int, float)):
+                            return None
+                        pmap = {str(k): float(v) for k, v in (all_p or []) if isinstance(v, (int, float))}
+                        return det_l, float(det_p), pmap
+                    except Exception:
+                        return None
+
+                # 3A. Manual TE/KN hint -> Local IndicConformer INT8 fast path (~180ms, clean native Unicode)
+                if whisper_lang in ("te", "kn") and self.indic_conformer.is_language_ready(whisper_lang):
+                    specialist_attempted = True
+                    ic_pass = self.indic_conformer.transcribe(audio_samples, whisper_lang, language_probability=0.95)
+                    if ic_pass:
+                        _append_cand(ic_pass)
+                        if ic_pass["quality"]["script_plausible"] and not ic_pass["quality"]["is_uncertain"]:
+                            best_pass = ic_pass
+
+                # 3B. AUTO mode -> Fast encoder LID (`base`, plus `small` only if non-EN/ambiguous) -> IndicConformer for TE/KN
+                auto_forced_lang: Optional[str] = None
+                if best_pass is None and whisper_lang is None:
+                    lid_base = _safe_detect_lid(self._model)
+                    if lid_base is not None:
+                        b_top, b_prob, b_map = lid_base
+                        b_en = b_map.get("en", 0.0)
+                        b_te = b_map.get("te", 0.0)
+                        b_kn = b_map.get("kn", 0.0)
+                        candidates_summary.append({
+                            "model": f"faster-whisper-{self.model_size}-lid",
+                            "hint": "auto",
+                            "language": b_top,
+                            "language_probability": round(b_prob, 3),
+                            "en_prob": round(b_en, 3),
+                            "te_prob": round(b_te, 3),
+                            "kn_prob": round(b_kn, 3),
                         })
+                        if b_top == "en" and b_en >= 0.85 and b_te < 0.03 and b_kn < 0.03:
+                            auto_forced_lang = "en"
+                        elif self.indic_conformer.is_language_ready("te") or self.indic_conformer.is_language_ready("kn"):
+                            s_en, s_te, s_kn, s_top, has_small = b_en, b_te, b_kn, b_top, False
+                            small_model = self._get_cached_candidate_model("small")
+                            if small_model is not None:
+                                lid_small = _safe_detect_lid(small_model)
+                                if lid_small is not None:
+                                    has_small = True
+                                    s_top, s_prob, s_map = lid_small
+                                    s_en = s_map.get("en", 0.0)
+                                    s_te = s_map.get("te", 0.0)
+                                    s_kn = s_map.get("kn", 0.0)
+                                    candidates_summary.append({
+                                        "model": "faster-whisper-small-lid",
+                                        "hint": "auto",
+                                        "language": s_top,
+                                        "language_probability": round(s_prob, 3),
+                                        "en_prob": round(s_en, 3),
+                                        "te_prob": round(s_te, 3),
+                                        "kn_prob": round(s_kn, 3),
+                                    })
 
-                full_transcript = " ".join(transcript_parts).strip()
+                            te_score = b_te + (2.0 * s_te if has_small else 0.0)
+                            kn_score = b_kn + (2.0 * s_kn if has_small else 0.0)
+                            is_indic_turn = (
+                                s_top in ("te", "kn")
+                                or (s_en < 0.85 and (max(s_te, s_kn) >= 0.10 or max(te_score, kn_score) >= 0.08 or (s_top != "en" and s_en < 0.30)))
+                            )
+                            if is_indic_turn:
+                                indic_target = "kn" if kn_score > te_score else "te"
+                                indic_conf = min(0.98, max(s_te if indic_target == "te" else s_kn, b_te if indic_target == "te" else b_kn, 0.72))
+                                specialist_attempted = True
+                                ic_pass = self.indic_conformer.transcribe(audio_samples, indic_target, language_probability=indic_conf)
+                                if ic_pass:
+                                    _append_cand(ic_pass)
+                                    if ic_pass["quality"]["script_plausible"] and not ic_pass["quality"]["is_uncertain"]:
+                                        best_pass = ic_pass
+                                        auto_forced_lang = indic_target
+                            elif s_en >= 0.75:
+                                auto_forced_lang = "en"
+
+                if best_pass is None:
+                    decode_hint = whisper_lang or auto_forced_lang
+                    primary_pass = self._execute_whisper_model(
+                        model=self._model,
+                        model_label=f"faster-whisper-{self.model_size}",
+                        audio_samples=audio_samples,
+                        language_hint=decode_hint,
+                        beam_size=beam_size,
+                        temperature=temperature,
+                        vad_filter=vad_filter,
+                    )
+                    _append_cand(primary_pass)
+                    best_pass = primary_pass
+                    p_qual = primary_pass["quality"]
+                    needs_rescue = (
+                        (not p_qual["script_plausible"])
+                        or p_qual["is_uncertain"]
+                        or (
+                            whisper_lang is None
+                            and primary_pass["language"] not in ("en", "te", "kn")
+                        )
+                        or (
+                            whisper_lang is None
+                            and primary_pass["language_probability"] < 0.65
+                            and primary_pass["language"] != "en"
+                        )
+                        or (
+                            primary_pass["language"] in ("te", "kn")
+                            and p_qual["detected_script"] == "latin"
+                            and (p_qual["avg_logprob"] is None or p_qual["avg_logprob"] < -0.85)
+                        )
+                        or (
+                            whisper_lang in ("te", "kn")
+                            and p_qual["detected_script"] not in ("telugu", "kannada", "mixed_te_en", "mixed_kn_en")
+                        )
+                    )
+
+                    if needs_rescue:
+                        specialist_attempted = True
+                        self.indic_conformer.get_status()
+                        target_hint = whisper_lang or (
+                            primary_pass["language"] if primary_pass["language"] in ("te", "kn", "en") else None
+                        )
+                        all_passes = [primary_pass]
+
+                        if target_hint in ("te", "kn") and self.indic_conformer.is_language_ready(target_hint):
+                            ic_rescue = self.indic_conformer.transcribe(
+                                audio_samples,
+                                target_hint,
+                                language_probability=max(0.70, primary_pass["language_probability"]),
+                            )
+                            if ic_rescue:
+                                all_passes.append(ic_rescue)
+                                _append_cand(ic_rescue)
+
+                        rescue_plan: List[Tuple[str, Optional[str], int]] = []
+                        if target_hint in ("te", "kn") and whisper_lang is None:
+                            rescue_plan.append((self.model_size, target_hint, max(beam_size, 5)))
+                        for alt_size in ("small", "tiny"):
+                            if alt_size != self.model_size:
+                                rescue_plan.append((alt_size, target_hint, max(beam_size, 5)))
+
+                        for alt_size, alt_hint, alt_beam in rescue_plan:
+                            try:
+                                alt_model = self._get_cached_candidate_model(alt_size)
+                                if alt_model is None:
+                                    continue
+                                alt_pass = self._execute_whisper_model(
+                                    model=alt_model,
+                                    model_label=f"faster-whisper-{alt_size}",
+                                    audio_samples=audio_samples,
+                                    language_hint=alt_hint,
+                                    beam_size=alt_beam,
+                                    temperature=0.0,
+                                    vad_filter=False if (not p_qual["script_plausible"] or alt_hint is None) else vad_filter,
+                                )
+                                all_passes.append(alt_pass)
+                                _append_cand(alt_pass)
+                            except Exception:
+                                continue
+
+                        best_pass = max(
+                            all_passes,
+                            key=lambda item: (
+                                1 if item["quality"]["script_plausible"] else 0,
+                                0 if item["quality"]["is_uncertain"] else 1,
+                                1 if item["language"] in ("te", "kn", "en") else 0,
+                                item["quality"]["quality_score"],
+                                len(item["transcript"]),
+                            ),
+                        )
+
+                final_qual = best_pass["quality"]
+                full_transcript = best_pass["transcript"]
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 rtf = (elapsed_ms / 1000.0) / max(0.001, duration_sec)
 
+                # Preserve explicit manual language hint; otherwise prefer supported candidate acoustic language
+                final_lang = best_pass["language"]
+                if whisper_lang in ("te", "kn", "en"):
+                    final_lang = whisper_lang
+                elif final_lang not in ("te", "kn", "en"):
+                    for cand_item in locals().get("all_passes", []):
+                        if cand_item.get("language") in ("te", "kn"):
+                            final_lang = cand_item["language"]
+                            break
+
                 return STTTranscriptionResult(
                     transcript=full_transcript,
-                    language=info.language if hasattr(info, "language") else language,
-                    language_probability=float(info.language_probability) if hasattr(info, "language_probability") else 1.0,
+                    language=final_lang,
+                    language_probability=best_pass["language_probability"],
                     duration_seconds=duration_sec,
                     latency_ms=elapsed_ms,
                     rtf=rtf,
-                    model_name=self.model_size,
+                    model_name=best_pass["model_label"] if specialist_attempted else self.model_size,
                     device=self.device,
                     compute_type=self.compute_type,
                     word_count=len(full_transcript.split()) if full_transcript else 0,
-                    segments=seg_list,
+                    segments=best_pass["segments"],
+                    avg_logprob=final_qual["avg_logprob"],
+                    no_speech_prob=final_qual["no_speech_prob"],
+                    detected_script=final_qual["detected_script"],
+                    script_plausible=final_qual["script_plausible"],
+                    is_uncertain=final_qual["is_uncertain"],
+                    uncertainty_reason=final_qual["uncertainty_reason"],
+                    specialist_attempted=specialist_attempted,
+                    selected_candidate_model=best_pass["model_label"],
+                    candidates=candidates_summary,
                     success=True
                 )
             except Exception as e:
@@ -303,6 +932,9 @@ class FasterWhisperSTTProvider:
                     model_name=self.model_size,
                     device=self.device,
                     compute_type=self.compute_type,
+                    script_plausible=False,
+                    is_uncertain=True,
+                    uncertainty_reason=f"stt_exception:{str(e)}",
                     success=False,
                     error=f"Transcription failed: {str(e)}"
                 )
@@ -428,7 +1060,7 @@ class STTServiceManager:
         audio_input: Any,
         conversation_id: str = "voice-session",
         request_id: Optional[str] = None,
-        language: str = "en"
+        language: Optional[str] = "auto"
     ) -> STTTranscriptionResult:
         """
         Transcribes audio and emits Saki Unified Events.

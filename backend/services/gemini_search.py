@@ -49,8 +49,11 @@ class GeminiSearchProvider:
 
 
         try:
-            model_name = getattr(settings, "GEMINI_SEARCH_MODEL", "gemini-2.5-flash")
-            url = f"{GEMINI_API_ENDPOINT.format(model=model_name)}?key={api_key}"
+            configured_model = getattr(settings, "GEMINI_SEARCH_MODEL", "gemini-2.5-flash")
+            candidate_models = []
+            for m in (configured_model, "gemini-2.0-flash", "gemini-2.5-flash-lite"):
+                if m and m not in candidate_models:
+                    candidate_models.append(m)
 
             # Task-oriented instruction for Gemini Google Search grounding preserving intent
             task_prompt = (
@@ -59,7 +62,7 @@ class GeminiSearchProvider:
                 f"USER QUESTION:\n"
                 f"{query}\n\n"
                 f"REQUIRED INFORMATION:\n"
-                f"- Exact entity identification, latest release/version numbers, dates, or figures requested\n"
+                f"- Exact entity identification, place names, latest release/version numbers, dates, or figures requested\n"
                 f"- Official primary sources and URLs\n"
                 f"- Supporting factual evidence\n\n"
                 f"DO NOT:\n"
@@ -86,33 +89,32 @@ class GeminiSearchProvider:
                 }
             }
 
-            with httpx.Client(timeout=timeout) as client:
-                response = client.post(url, json=payload)
+            last_err = "EMPTY_GROUNDING"
+            for model_name in candidate_models:
+                url = GEMINI_API_ENDPOINT.format(model=model_name)
+                with httpx.Client(timeout=timeout, headers={"x-goog-api-key": api_key}) as client:
+                    response = client.post(url, json=payload)
 
-            if response.status_code != 200:
-                # Fail closed: do NOT fall back to DDG
-                return [{
-                    "title": "",
-                    "snippet": "",
-                    "url": "",
-                    "domain": "",
-                    "provider": "gemini",
-                    "provider_status": "FAILURE",
-                    "error_detail": f"HTTP_{response.status_code}",
-                    "fallback_from": None
-                }]
+                if response.status_code != 200:
+                    last_err = f"HTTP_{response.status_code}"
+                    if response.status_code in (401, 403):
+                        break
+                    # Retry next Gemini model bucket on quota/rate-limit (429) or missing model (404)
+                    if response.status_code in (404, 429) or response.status_code >= 500:
+                        continue
+                    break
 
-            data = response.json()
-            results = cls._parse_grounding_response(data, query, max_results)
+                data = response.json()
+                results = cls._parse_grounding_response(data, query, max_results)
+                if results:
+                    for item in results:
+                        item["provider_status"] = "SUCCESS"
+                        item["fallback_from"] = None
+                        item["error_detail"] = None
+                    return results
+                last_err = "EMPTY_GROUNDING"
 
-            if results:
-                for item in results:
-                    item["provider_status"] = "SUCCESS"
-                    item["fallback_from"] = None
-                    item["error_detail"] = None
-                return results
-
-            # Gemini returned no grounding chunks — fail closed
+            # All candidate Gemini search models failed or returned no grounding — fail closed
             return [{
                 "title": "",
                 "snippet": "",
@@ -120,7 +122,7 @@ class GeminiSearchProvider:
                 "domain": "",
                 "provider": "gemini",
                 "provider_status": "FAILURE",
-                "error_detail": "EMPTY_GROUNDING",
+                "error_detail": last_err,
                 "fallback_from": None
             }]
 

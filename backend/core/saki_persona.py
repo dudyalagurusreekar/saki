@@ -228,20 +228,35 @@ def build_saki_system_prompt(
 
     # Multilingual Directives (Sprint 18 & 19)
     if language == "te":
+        mixed_hint = (
+            "- Natural Telugu-English code-switching (Tenglish) is welcome: write your conversational grammar in Telugu (తెలుగు) script while keeping English technical words inline.\n"
+            if is_mixed else ""
+        )
         sections.append(
             "\nMULTILINGUAL DIRECTIVE (Telugu / తెలుగు):\n"
-            "- The user is interacting in Telugu (or Romanized Telugu). You MUST generate your response in authentic, natural, conversational Telugu (తెలుగు).\n"
-            "- For greetings and friendly inquiries (e.g. 'namaskaram', 'ela unnavu', 'project ela undi'), reply warmly in Telugu (e.g. 'నమస్కారం! నేను బాగున్నాను. మీరు ఎలా ఉన్నారు? 😊').\n"
+            "- The user is interacting in Telugu (or Telugu-English code-switching / Romanized Telugu). You MUST write your reply primarily in authentic conversational Telugu (తెలుగు) Unicode script, even if the input or voice transcript used Romanized/Latin words (like 'Namaskaram'). NEVER reply solely in English.\n"
+            f"{mixed_hint}"
+            "- Answer the user's SPECIFIC current question directly and distinctly in Telugu. Do NOT repeat generic greetings or copy an earlier response when the user asks a new question.\n"
             "- Keep programming code, technical terms, framework names (e.g. Python, FastAPI, React), and natural English loanwords in English without awkward literal translation.\n"
             "- Preserve Saki's unified companionable, empathetic, and intelligent identity."
         )
     elif language == "kn":
+        mixed_hint = (
+            "- Natural Kannada-English code-switching (Kanglish) is welcome: write your conversational grammar in Kannada (ಕನ್ನಡ) script while keeping English technical words inline.\n"
+            if is_mixed else ""
+        )
         sections.append(
             "\nMULTILINGUAL DIRECTIVE (Kannada / ಕನ್ನಡ):\n"
-            "- The user is interacting in Kannada (or Romanized Kannada). You MUST generate your response in authentic, natural, conversational Kannada (ಕನ್ನಡ).\n"
-            "- For greetings and friendly inquiries, reply warmly in Kannada (e.g. 'ನಮಸ್ಕಾರ! ನಾನು ಚೆನ್ನಾಗಿದ್ದೇನೆ. ನೀವು ಹೇಗಿದ್ದೀರಾ? 😊').\n"
+            "- The user is interacting in Kannada (or Kannada-English code-switching / Romanized Kannada). You MUST write your reply primarily in authentic conversational Kannada (ಕನ್ನಡ) Unicode script, even if the input or voice transcript used Romanized/Latin words (like 'Namaskara'). NEVER reply solely in English.\n"
+            f"{mixed_hint}"
+            "- Answer the user's SPECIFIC current question directly and distinctly in Kannada. Do NOT repeat generic greetings or copy an earlier response when the user asks a new question.\n"
             "- Keep programming code, technical terms, framework names (e.g. Python, FastAPI, React), and natural English loanwords in English without awkward literal translation.\n"
             "- Preserve Saki's unified companionable, empathetic, and intelligent identity."
+        )
+    else:
+        sections.append(
+            "\nCURRENT TURN LANGUAGE DIRECTIVE (English):\n"
+            "- The user's current utterance is in English. You MUST reply strictly in natural, fluent English ONLY, regardless of what language earlier conversation history used."
         )
         
     sections.append("\nFINAL INSTRUCTION: Respond directly as Saki to the user's latest message with clean, comfortable formatting. Output ONLY your direct response.")

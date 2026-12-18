@@ -1,54 +1,38 @@
 @echo off
-title Saki AI Startup Manager
-color 0B
+title Saki AI Launcher
+cd /d "%~dp0"
 
-echo ===================================================
-echo               SAKI AI COMPANION STARTUP
-echo ===================================================
-echo.
+if "%~1"=="--console" goto CONSOLE_LAUNCH
+if "%~1"=="--app" goto DESKTOP_APP
 
-:: 1. Check Virtual Environment
-if exist venv goto HAS_VENV
-
-echo [INFO] Virtual environment 'venv' not found. Creating venv...
-if exist "C:\Users\gurus\AppData\Local\Programs\Python\Python312\python.exe" (
-    "C:\Users\gurus\AppData\Local\Programs\Python\Python312\python.exe" -m venv venv
-) else (
-    python -m venv venv
+if exist venv\Scripts\pythonw.exe (
+    if exist "%~dp0launch_saki_silent.vbs" (
+        wscript.exe //B //Nologo "%~dp0launch_saki_silent.vbs"
+        exit /b 0
+    )
+    start "" /B "venv\Scripts\pythonw.exe" "%~dp0start_saki.py" --monitor %*
+    exit /b 0
 )
 
-echo [INFO] Installing Python dependencies...
-venv\Scripts\python -m pip install --upgrade pip
-venv\Scripts\python -m pip install -r requirements.txt
+if exist venv\Scripts\python.exe (
+    venv\Scripts\python.exe "%~dp0start_saki.py" --monitor %*
+    exit /b %ERRORLEVEL%
+)
 
-:HAS_VENV
+python "%~dp0start_saki.py" %*
+exit /b %ERRORLEVEL%
 
-:: 2. Check Frontend node_modules
-if exist frontend\node_modules goto HAS_NODE_MODULES
+:DESKTOP_APP
+if exist venv\Scripts\pythonw.exe (
+    start "" /B "venv\Scripts\pythonw.exe" "%~dp0start_saki_desktop.py" --gui
+    exit /b 0
+)
+venv\Scripts\python.exe "%~dp0start_saki_desktop.py"
+exit /b %ERRORLEVEL%
 
-echo [INFO] Node modules not found in frontend. Installing dependencies...
-cmd /c "cd frontend && npm install"
-
-:HAS_NODE_MODULES
-
-echo [1/2] Starting Saki FastAPI Backend (Port 8000)...
-start "Saki AI Backend" cmd /k "venv\Scripts\python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload"
-
-echo [2/2] Starting Saki Next.js Frontend (Port 3000)...
-start "Saki AI Frontend" cmd /k "cd frontend && npm run dev"
-
-timeout /t 3 /nobreak > nul
-
-echo [INFO] Opening Saki AI in your web browser...
-start http://localhost:3000
-
-echo.
-echo ===================================================
-echo Saki AI is fully launched and running!
-echo.
-echo Backend URL:  http://localhost:8000
-echo Frontend URL: http://localhost:3000
-echo ===================================================
-echo.
-echo Press any key to close this manager window.
-pause > nul
+:CONSOLE_LAUNCH
+if exist venv\Scripts\python.exe (
+    venv\Scripts\python.exe "%~dp0start_saki.py" --console
+) else (
+    python "%~dp0start_saki.py" --console
+)

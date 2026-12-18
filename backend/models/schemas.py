@@ -2,6 +2,7 @@ import time
 from enum import Enum
 from pydantic import BaseModel, Field
 from typing import Any, Optional, List, Dict
+from backend.models.behavior_schemas import SakiBehaviorCommandSchema, BehaviorQueueStatusSchema
 
 
 
@@ -157,6 +158,8 @@ class UnifiedTurnRequestSchema(BaseModel):
     voice: Optional[str] = Field(default=None, description="Voice override identifier")
     speed: Optional[float] = Field(default=None, description="Speech rate multiplier")
     is_voice_mode: Optional[bool] = Field(default=False, description="Whether request is in voice mode")
+    user_id: Optional[str] = Field(default=None, description="Optional tenant user ID for multi-user isolation")
+    is_canary: Optional[bool] = Field(default=False, description="Optional canary flag to designate SQLite memory backend")
 
 
 # -------------------------
@@ -179,6 +182,10 @@ class ChatRequest(BaseModel):
     turn_id: Optional[str] = Field(
         default=None,
         description="Optional explicit turn ID for deduplication"
+    )
+    request_id: Optional[str] = Field(
+        default=None,
+        description="Optional client request ID alias for turn deduplication"
     )
     input_type: Optional[str] = Field(
         default="TEXT",
@@ -220,6 +227,30 @@ class ChatRequest(BaseModel):
         default=False,
         description="Optional flag indicating request originated from real-time voice pipeline"
     )
+    user_id: Optional[str] = Field(
+        default=None,
+        description="Optional tenant user ID for multi-user isolation"
+    )
+    is_canary: Optional[bool] = Field(
+        default=False,
+        description="Optional canary flag to designate SQLite memory backend"
+    )
+    consent_id: Optional[str] = Field(default=None, description="Pending cloud consent challenge ID")
+    consent_action: Optional[str] = Field(default=None, description="Explicit user decision: approve or decline")
+    consent_location: Optional[str] = Field(default=None, description="Explicit user-provided city/location for Maps")
+    share_location: Optional[bool] = Field(default=False, description="Whether user approved sharing location")
+    enable_cloud_consent_gate: Optional[bool] = Field(default=True, description="Route offline external queries through Privacy Consent Gate")
+
+
+class CloudConsentActionRequest(BaseModel):
+    consent_id: str = Field(..., min_length=4, max_length=120)
+    action: str = Field(..., description="approve | decline")
+    conversation_id: Optional[str] = Field(default="default-session")
+    approved_location: Optional[str] = Field(default=None)
+    share_location: bool = Field(default=False)
+    enable_tts: bool = Field(default=False)
+    voice: Optional[str] = Field(default=None)
+    speed: Optional[float] = Field(default=1.0)
 
 
 # -------------------------
@@ -785,6 +816,15 @@ class ChatResponse(BaseModel):
     input_type: Optional[str] = "TEXT"
     detected_language: Optional[str] = "en"
     has_audio: Optional[bool] = False
+    behavior_command: Optional[SakiBehaviorCommandSchema] = None
+    provider_telemetry: Optional[Dict[str, Any]] = None
+    audio_chunks: Optional[List[Dict[str, Any]]] = None
+    visemes: Optional[List[Dict[str, Any]]] = None
+    ttfpa_ms: Optional[float] = None
+    capability_route: Optional[Dict[str, Any]] = None
+    pending_consent: Optional[Dict[str, Any]] = None
+    grounding_sources: Optional[List[Dict[str, Any]]] = None
+    retrieved_at: Optional[str] = None
 
 
 
@@ -987,10 +1027,12 @@ class STTTelemetrySchema(BaseModel):
 class VoiceTurnRequestSchema(BaseModel):
     audio_base64: Optional[str] = None
     conversation_id: str = "voice-session"
+    turn_id: Optional[str] = None
     voice: Optional[str] = "af_heart"
     speed: float = 1.0
     play_locally: bool = False
-    language: str = "en"
+    language: str = "auto"
+    language_mode: str = "AUTO"
 
 
 class VoiceTurnLatenciesSchema(BaseModel):
@@ -1005,6 +1047,7 @@ class VoiceTurnResponseSchema(BaseModel):
     response_text: str
     conversation_id: str
     request_id: str
+    turn_id: Optional[str] = None
     selected_model: str
     task_type: str
     conversation_mode: str
@@ -1017,10 +1060,13 @@ class VoiceTurnResponseSchema(BaseModel):
     audio_duration_sec: float = 0.0
     voice_used: str = "af_heart"
     tts_provider: str = "kokoro"
+    asr_metadata: Dict[str, Any] = Field(default_factory=dict)
     latencies: VoiceTurnLatenciesSchema = Field(default_factory=VoiceTurnLatenciesSchema)
     memory_count: int = 0
     interrupted: bool = False
     interrupted_at_sec: float = 0.0
+    viseme_trajectory: Optional[Dict[str, Any]] = None
+    behavior: Optional[Dict[str, Any]] = None
     success: bool = True
     error: Optional[str] = None
 

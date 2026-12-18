@@ -284,27 +284,43 @@ class SupportAssessmentEngine:
             implicit_emotion = True
             solution_readiness = min(solution_readiness, 0.20)
 
-        if any(w in text_lower for w in ["lonely", "feeling alone", "sad", "depressed", "rough day"]):
+        if any(w in text_lower for w in [
+            "lonely", "feeling alone", "sad", "depressed", "rough day", "bad day",
+            "upset", "stressed", "stress", "anxious", "anxiety", "worried", "worry",
+            "scared", "afraid", "nervous", "hurt", "heartbroken", "miserable",
+            "unhappy", "disappointed", "not okay", "not feeling good", "feel bad", "feeling down"
+        ]):
             if emotion == "neutral":
-                emotion = "sad"
-                cause = "rough day or feeling isolated"
-            emotion_intensity = max(emotion_intensity, 0.75)
-            support_score += 0.40
+                if any(w in text_lower for w in ["stressed", "stress", "anxious", "anxiety", "worried", "worry", "nervous"]):
+                    emotion = "anxious"
+                    cause = "emotional stress or anxiety"
+                elif any(w in text_lower for w in ["upset", "hurt", "heartbroken", "disappointed"]):
+                    emotion = "upset"
+                    cause = "emotional hurt or disappointment"
+                else:
+                    emotion = "sad"
+                    cause = "rough day or feeling down"
+            emotion_intensity = max(emotion_intensity, 0.78)
+            support_score += 0.56
             solution_readiness = min(solution_readiness, 0.30)
 
-        if any(w in text_lower for w in ["frustrated", "annoyed", "angry", "hate this bug", "stupid code"]):
+        if any(w in text_lower for w in ["frustrated", "annoyed", "angry", "furious", "hate this bug", "stupid code"]):
             if emotion == "neutral":
                 emotion = "frustrated"
                 cause = "technical friction or obstacle"
-            emotion_intensity = max(emotion_intensity, 0.75)
-            support_score += 0.20
+            emotion_intensity = max(emotion_intensity, 0.78)
+            support_score += 0.35
             solution_readiness = max(solution_readiness, 0.85)
 
-        if any(w in text_lower for w in ["yay", "celebrate", "it works", "finally works", "tests passed", "excited"]):
-            emotion = "celebrating"
+        if any(w in text_lower for w in [
+            "yay", "celebrate", "it works", "finally works", "tests passed",
+            "excited", "so happy", "feel happy", "feeling happy", "thrilled",
+            "grateful", "very happy", "feeling great"
+        ]):
+            emotion = "celebrating" if any(w in text_lower for w in ["yay", "celebrate", "it works", "finally works", "tests passed", "excited", "thrilled"]) else "happy"
             emotion_intensity = 0.85
             support_score += 0.05
-            cause = "milestone breakthrough"
+            cause = "positive emotion or milestone breakthrough"
             solution_readiness = 0.90
 
         # Factor in temporal escalation
@@ -358,13 +374,13 @@ class SupportAssessmentEngine:
             solution_readiness = min(solution_readiness, 0.20)
             reason = "User is seeking understanding, presence, or emotional validation."
 
-        elif emotion == "celebrating":
+        elif emotion in ["celebrating", "happy"]:
             support_type = SupportType.EMOTIONAL_EXPRESSION
             primary_intent = "shared_celebration"
             secondary_intent = None
             activation_level = HermesActivationLevel.NONE
             support_score = 0.05
-            reason = "User is celebrating a breakthrough; requires shared hype within general Saki persona."
+            reason = "User is expressing joy or celebrating a milestone; routes to warm conversational persona."
 
         elif emotion in ["frustrated", "tired"] and (has_direct_solution_request or has_practical_words):
             support_type = SupportType.PRACTICAL_WITH_EMOTION

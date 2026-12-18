@@ -185,8 +185,10 @@ class DuckDuckGoSearchProvider:
             resp = requests.get(url, headers=headers, timeout=5)
             if resp.status_code == 200:
                 html = resp.text
-                # Parse search result links & snippets via regex
-                items = re.findall(r'<a class="result__url" href="([^"]+)".*?>(.*?)</a>.*?<a class="result__snippet".*?>(.*?)</a>', html, re.DOTALL)
+                # Match both modern DuckDuckGo HTML (`result__a`) and legacy (`result__url`)
+                items = re.findall(r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?<a[^>]*class="result__snippet"[^>]*>(.*?)</a>', html, re.DOTALL)
+                if not items:
+                    items = re.findall(r'<a class="result__url" href="([^"]+)".*?>(.*?)</a>.*?<a class="result__snippet".*?>(.*?)</a>', html, re.DOTALL)
                 
                 for link, title_raw, snippet_raw in items[:max_results]:
                     # Unescape HTML tags
@@ -199,6 +201,8 @@ class DuckDuckGoSearchProvider:
                         clean_url = parsed_link[0] if parsed_link else link
                     else:
                         clean_url = link
+                    if clean_url.startswith("//"):
+                        clean_url = "https:" + clean_url
 
                     if title and snippet:
                         parsed_u = urllib.parse.urlparse(clean_url)
@@ -209,6 +213,32 @@ class DuckDuckGoSearchProvider:
                             "domain": parsed_u.netloc if parsed_u.netloc else "duckduckgo.com",
                             "provider": "DuckDuckGo"
                         })
+            if not results:
+                # Try DuckDuckGo Lite endpoint when HTML class markup changes or returns empty
+                lite_resp = requests.post(
+                    "https://lite.duckduckgo.com/lite/",
+                    data={"q": query},
+                    headers=headers,
+                    timeout=5,
+                )
+                if lite_resp.status_code == 200:
+                    lite_items = re.findall(
+                        r"<a[^>]*class=['\"]result-link['\"][^>]*href=['\"]([^'\"]+)['\"][^>]*>(.*?)</a>.*?(?:<td[^>]*class=['\"]result-snippet['\"][^>]*>(.*?)</td>)",
+                        lite_resp.text,
+                        re.DOTALL,
+                    )
+                    for link, title_raw, snippet_raw in lite_items[:max_results]:
+                        title = re.sub(r"<[^>]+>", "", title_raw).strip()
+                        snippet = re.sub(r"<[^>]+>", "", snippet_raw).strip()
+                        if title and snippet and not link.startswith("/"):
+                            parsed_u = urllib.parse.urlparse(link)
+                            results.append({
+                                "title": title,
+                                "snippet": snippet,
+                                "url": link,
+                                "domain": parsed_u.netloc if parsed_u.netloc else "duckduckgo.com",
+                                "provider": "DuckDuckGo Lite",
+                            })
         except Exception as e:
             # Fail closed to fallback results
             pass
@@ -227,6 +257,46 @@ class DuckDuckGoSearchProvider:
                 "provider": "DuckDuckGo"
             })
 
+        return results
+
+
+class NominatimSearchProvider:
+    """
+    OpenStreetMap Nominatim free local place & food venue search fallback (zero API key required).
+    Used when primary search hits quota/rate limits on local restaurant/place queries.
+    """
+
+    @staticmethod
+    def search(query: str, max_results: int = 5) -> List[Dict[str, str]]:
+        if not query or not query.strip():
+            return []
+        headers = {"User-Agent": "SakiAI/1.0 (local-place-lookup; https://github.com/saki-ai)"}
+        results: List[Dict[str, str]] = []
+        try:
+            url = (
+                "https://nominatim.openstreetmap.org/search"
+                f"?q={urllib.parse.quote_plus(query.strip())}&format=jsonv2&addressdetails=1&limit={max_results}"
+            )
+            resp = requests.get(url, headers=headers, timeout=5)
+            if resp.status_code == 200:
+                rows = resp.json() or []
+                for row in rows[:max_results]:
+                    disp = (row.get("display_name") or "").strip()
+                    name = (row.get("name") or disp.split(",")[0] or "").strip()
+                    cat = (row.get("type") or row.get("category") or "place").replace("_", " ")
+                    osm_type = row.get("osm_type", "node")
+                    osm_id = row.get("osm_id", "")
+                    osm_url = f"https://www.openstreetmap.org/{osm_type}/{osm_id}" if osm_id else "https://www.openstreetmap.org"
+                    if name and disp:
+                        results.append({
+                            "title": f"{name} ({cat})",
+                            "snippet": f"Verified location listing in OpenStreetMap: {disp}",
+                            "url": osm_url,
+                            "domain": "openstreetmap.org",
+                            "provider": "OpenStreetMap Nominatim",
+                        })
+        except Exception:
+            pass
         return results
 
     @staticmethod

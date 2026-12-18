@@ -12,10 +12,12 @@ except ImportError:
 
 # Regex for Telugu script characters
 TELUGU_SCRIPT_RE = re.compile(r'[\u0c00-\u0c7f]+')
+# Regex for Kannada script characters
+KANNADA_SCRIPT_RE = re.compile(r'[\u0c80-\u0cff]+')
 # Regex for Devanagari (Hindi) script characters
 HINDI_SCRIPT_RE = re.compile(r'[\u0900-\u097f]+')
 # Regex for alphanumeric/letters (checks if any linguistic content exists)
-WORDS_RE = re.compile(r'[a-zA-Z0-9\u0400-\u04FF\u0900-\u097F\u0c00-\u0c7F]+')
+WORDS_RE = re.compile(r'[a-zA-Z0-9\u0400-\u04FF\u0900-\u097F\u0c00-\u0c7F\u0c80-\u0cff]+')
 
 def is_emoji_only_or_non_linguistic(text: str) -> bool:
     """Check if the text is empty, contains only emojis, symbols, numbers or punctuation."""
@@ -42,19 +44,24 @@ def detect_language(text: str) -> LanguageResult:
         
     # 3. Direct script check (extremely high accuracy for native script)
     if TELUGU_SCRIPT_RE.search(clean_text):
-        # Determine proportion or just return if present
         return LanguageResult(language="te", confidence=0.99)
-        
+
+    if KANNADA_SCRIPT_RE.search(clean_text):
+        return LanguageResult(language="kn", confidence=0.99)
+
     if HINDI_SCRIPT_RE.search(clean_text):
         return LanguageResult(language="hi", confidence=0.99)
 
-    # 4. Check for common Telugu/Hindi Romanized keywords first (since langdetect is poor at Romanized Indian languages)
-    roman_telugu_keywords = {"ela", "unnav", "enti", "cheppu", "namaskaram", "kuda", "nenu", "telugu"}
+    # 4. Check for common Telugu/Kannada/Hindi Romanized keywords first (since langdetect is poor at Romanized Indian languages)
+    roman_telugu_keywords = {"ela", "unnav", "unnavu", "enti", "cheppu", "cheppandi", "namaskaram", "kuda", "nenu", "telugu", "rajadhani"}
+    roman_kannada_keywords = {"hege", "iddira", "iddene", "namaskara", "chennagiddini", "nanu", "neevu", "kannada", "beku", "illa", "houdu", "madu", "heli", "yavudu", "enu", "yake"}
     roman_hindi_keywords = {"kya", "kaise", "ho", "namaste", "hai", "aur", "mera", "aap", "tum"}
-    
+
     words = set(re.findall(r'\b\w+\b', clean_text.lower()))
     if words & roman_telugu_keywords:
-        return LanguageResult(language="te", confidence=0.7)
+        return LanguageResult(language="te", confidence=0.75)
+    if words & roman_kannada_keywords:
+        return LanguageResult(language="kn", confidence=0.75)
     if words & roman_hindi_keywords:
         return LanguageResult(language="hi", confidence=0.7)
 

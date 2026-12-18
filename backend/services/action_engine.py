@@ -140,9 +140,9 @@ TEMPORAL_FRESHNESS_PATTERNS = [
 
 LOCAL_AND_REGIONAL_PATTERNS = [
     # Food and culinary recommendations
-    r"\b(special food|famous food|local food|best food|special dish|famous dishes|restaurants|where to eat|street food)\b",
+    r"\b(special food|famous food|local food|best food|special dish|famous dishes|restaurants|where to eat|street food|biryani|places? to eat|best place to eat|good place to eat)\b",
     # Places to visit, travel, and attractions
-    r"\b(places to visit|special places|best places|tourist places|sightseeing|attractions|things to do|what should i visit|visit this weekend)\b",
+    r"\b(places to visit|special places|best places?|tourist places|sightseeing|attractions|things to do|what should i visit|visit this weekend)\b",
     # Monuments, heritage, and obscure entities
     r"\b(temple|mandir|kovil|gudi|monument|fort|kambadur|lepakshi|malleswara|mallikarjuna|cave|waterfall|dam|ghat|peetham|mutt|kshetram)\b",
     r"\b(village|taluk|mandal|district|panchayat|heritage site|ancient site|archaeological site|obscure local)\b",
@@ -152,7 +152,7 @@ LOCAL_AND_REGIONAL_PATTERNS = [
 ]
 
 LOCATION_NAME_PATTERNS = [
-    r"\b(vijayawada|andhra|andhra pradesh|anantapur|tadipatri|kambadur|lepakshi|tirupati|guntur|visakhapatnam|hyderabad|bengaluru|bangalore|chennai|delhi|mumbai|kolkata|india)\b"
+    r"\b(vijayawada|andhra|andhra pradesh|anantapur|tadipatri|kambadur|lepakshi|tirupati|guntur|visakhapatnam|hyderabad|bengaluru|bangalore|tumakuru|tumkur|mysuru|mysore|mangaluru|mangalore|hubballi|hubli|dharwad|belagavi|belgaum|shivamogga|shimoga|udupi|hassan|davangere|chennai|delhi|mumbai|kolkata|pune|jaipur|kochi|coimbatore|india)\b"
 ]
 
 RECOMMENDATION_PATTERNS = [
@@ -262,6 +262,12 @@ def is_local_or_recommendation_query(query: str) -> bool:
     # 2. Local info + Location match
     has_local_topic = any(re.search(p, q_lower) for p in LOCAL_AND_REGIONAL_PATTERNS)
     has_location = any(re.search(p, q_lower) for p in LOCATION_NAME_PATTERNS)
+    if not has_location and has_local_topic:
+        loc_hint = re.search(r"\bin\s+([a-z][a-z\s]{2,24}?)(?:\s+(?:for|today|tonight|now|please|pls)|\?|$)", q_lower)
+        if loc_hint:
+            cand = loc_hint.group(1).strip()
+            if cand not in {"mind", "peace", "general", "brief", "detail", "details", "english", "hindi", "telugu", "kannada", "advance", "person", "budget", "morning", "evening", "night", "winter", "summer", "short"}:
+                has_location = True
     if has_local_topic and (has_location or any(w in q_lower for w in ["near me", "this weekend", "local", "obscure", "heritage", "special"])):
         return True
 
@@ -361,6 +367,46 @@ KNOWN_LOCATIONS = {
     "lepakshi": "Lepakshi",
     "andhra pradesh": "Andhra Pradesh",
     "andhra": "Andhra Pradesh",
+    "tumakuru": "Tumakuru",
+    "tumkur": "Tumakuru",
+    "mysuru": "Mysuru",
+    "mysore": "Mysuru",
+    "mangaluru": "Mangaluru",
+    "mangalore": "Mangaluru",
+    "hubballi": "Hubballi",
+    "hubli": "Hubballi",
+    "dharwad": "Dharwad",
+    "belagavi": "Belagavi",
+    "belgaum": "Belagavi",
+    "kalaburagi": "Kalaburagi",
+    "gulbarga": "Kalaburagi",
+    "shivamogga": "Shivamogga",
+    "shimoga": "Shivamogga",
+    "davangere": "Davangere",
+    "udupi": "Udupi",
+    "hassan": "Hassan",
+    "mandya": "Mandya",
+    "kolar": "Kolar",
+    "chitradurga": "Chitradurga",
+    "ballari": "Ballari",
+    "bellary": "Ballari",
+    "raichur": "Raichur",
+    "bidar": "Bidar",
+    "chikkamagaluru": "Chikkamagaluru",
+    "chikmagalur": "Chikkamagaluru",
+    "coorg": "Kodagu",
+    "kodagu": "Kodagu",
+    "kadapa": "Kadapa",
+    "kurnool": "Kurnool",
+    "nellore": "Nellore",
+    "warangal": "Warangal",
+    "pune": "Pune",
+    "jaipur": "Jaipur",
+    "kochi": "Kochi",
+    "coimbatore": "Coimbatore",
+    "madurai": "Madurai",
+    "lucknow": "Lucknow",
+    "ahmedabad": "Ahmedabad",
     "telangana": "Telangana",
     "karnataka": "Karnataka",
     "india": "India"
@@ -441,10 +487,15 @@ def parse_query_understanding(query: str) -> QueryUnderstanding:
 
     # Specific Named Entity extraction (e.g. "city FooBarBaz", "town FooBar")
     named_match = re.search(r"\b(?:city|town|village|place)\s+([A-Za-z0-9_]+)\b", q_clean, re.IGNORECASE)
-    if named_match:
-        qu.primary_entity = named_match.group(1).strip()
-        qu.location = named_match.group(1).strip()
-        qu.entity_type = "location"
+    if named_match and not qu.location:
+        named_val = named_match.group(1).strip()
+        if named_val.lower() not in {
+            "to", "for", "of", "in", "on", "at", "from", "with", "near",
+            "where", "like", "that", "this", "eat", "visit", "stay", "go", "see"
+        }:
+            qu.primary_entity = named_val
+            qu.location = named_val
+            qu.entity_type = "location"
 
     # 2. Software / Tech Entity Detection
     found_tech = None
@@ -477,13 +528,34 @@ def parse_query_understanding(query: str) -> QueryUnderstanding:
     qu.temporal_requirement = freshness
 
     # Food
-    if any(re.search(p, q_lower) for p in [r"\b(food|special food|famous food|dishes|dish|restaurants|street food|cuisine|sweets|eat)\b"]):
+    if any(re.search(p, q_lower) for p in [r"\b(food|special food|famous food|dishes|dish|restaurants?|street food|cuisine|sweets|eat|biryani|dosa|idli|thali|meals|tiffins|dhaba|cafes?|eatery|eateries|dining)\b"]):
         qu.topic = "food"
         qu.intent = "recommendation"
         qu.recommendation_requirement = True
         qu.required_information = "local culinary specialties, notable traditional dishes, and food recommendations"
+        if not qu.location:
+            loc_in_match = re.search(
+                r"\bin\s+([a-z][a-z\s]{2,24}?)(?:\s+(?:for|today|tonight|now|please|pls)|\?|$)",
+                q_lower,
+            )
+            if loc_in_match:
+                cand_loc = loc_in_match.group(1).strip()
+                non_locs = {
+                    "mind", "peace", "general", "brief", "detail", "details", "english",
+                    "hindi", "telugu", "kannada", "advance", "person", "town", "city",
+                    "area", "home", "house", "office", "budget", "morning", "evening",
+                    "night", "winter", "summer", "short"
+                }
+                if cand_loc not in non_locs and len(cand_loc.split()) <= 2:
+                    qu.location = cand_loc.title()
+                    qu.primary_entity = qu.location
+                    qu.entity_type = "location"
         if qu.location:
-            qu.search_query_optimized = f"special food traditional dishes {qu.location}"
+            dish_match = re.search(r"\b(biryani|pulao|dosa|idli|thali|kebabs?|shawarma|pizza|burger|momos|chaat|mandi|restaurants?|cafes?)\b", q_lower)
+            if dish_match:
+                qu.search_query_optimized = f"best {dish_match.group(1)} places to eat in {qu.location}"
+            else:
+                qu.search_query_optimized = f"special food traditional dishes {qu.location}"
 
     # Tourism / Places to visit
     elif any(re.search(p, q_lower) for p in [r"\b(places to visit|tourist places|sightseeing|attractions|things to do|what to visit|visit this weekend)\b"]):

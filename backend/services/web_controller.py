@@ -75,6 +75,70 @@ class WebIntelligenceController:
     _last_execution_result: Optional[WebExecutionResult] = None
     _last_diagnostic_trace: Optional[Dict[str, Any]] = None
 
+    @staticmethod
+    def _filter_valid_results(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Filters provider failure stubs and synthetic offline DuckDuckGo fallback entries."""
+        valid: List[Dict[str, Any]] = []
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            if item.get("provider_status") == "FAILURE":
+                continue
+            url = str(item.get("url", "") or "")
+            snippet = str(item.get("snippet", "") or "")
+            if url.startswith("https://duckduckgo.com/?q=") or "Verified public information details regarding" in snippet:
+                continue
+            valid.append(item)
+        return valid
+
+    @staticmethod
+    def _run_configured_search(
+        search_query: str,
+        max_results: int = 4,
+        location: Optional[str] = None,
+        topic: Optional[str] = None,
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """Executes search via configured SEARCH_PROVIDER ('gemini', 'duckduckgo', 'hybrid') with OSM place fallback."""
+        from backend.services.world_access_manager import DuckDuckGoSearchProvider, NominatimSearchProvider
+
+        provider_mode = str(getattr(settings, "SEARCH_PROVIDER", "hybrid") or "hybrid").strip().lower()
+        calls = 0
+
+        if provider_mode == "duckduckgo":
+            calls += 1
+            ddg_raw = DuckDuckGoSearchProvider.search(search_query, max_results=max_results)
+            return WebIntelligenceController._filter_valid_results(ddg_raw), calls
+
+        calls += 1
+        gemini_raw = GeminiSearchProvider.search(search_query, max_results=max_results)
+        valid_gemini = WebIntelligenceController._filter_valid_results(gemini_raw)
+        if valid_gemini:
+            return valid_gemini, calls
+
+        if provider_mode == "hybrid":
+            calls += 1
+            ddg_raw = DuckDuckGoSearchProvider.search(search_query, max_results=max_results)
+            valid_ddg = WebIntelligenceController._filter_valid_results(ddg_raw)
+            if valid_ddg:
+                return valid_ddg, calls
+
+            if location or topic in ("food", "tourism"):
+                place_queries = []
+                if location and "biryani" in search_query.lower():
+                    place_queries.append(f"biryani {location}")
+                if location:
+                    place_queries.append(f"restaurant {location}")
+                else:
+                    place_queries.append(search_query)
+                for pq in place_queries:
+                    calls += 1
+                    osm_rows = NominatimSearchProvider.search(pq, max_results=max_results)
+                    valid_osm = WebIntelligenceController._filter_valid_results(osm_rows)
+                    if valid_osm:
+                        return valid_osm, calls
+
+        return gemini_raw, calls
+
     @classmethod
     def execute(
         cls,
@@ -96,6 +160,23 @@ class WebIntelligenceController:
 
         user_query = (query or "").strip()
         action_type = action_decision.action
+
+        # Local-only / offline search gate: never emit external HTTP calls when disabled
+        search_mode = str(getattr(settings, "SEARCH_PROVIDER", "none") or "none").strip().lower()
+        if getattr(settings, "LOCAL_ONLY_MODE", True) or search_mode in ("none", "offline", "local", "disabled"):
+            res = WebExecutionResult(
+                web_required=True,
+                web_activation_reason=action_decision.reason,
+                provider="local_offline",
+                provider_status="OFFLINE_DISABLED",
+                provider_call_count=0,
+                queries_executed=[],
+                result_count=0,
+                is_duplicate=False,
+                details="External web search disabled in local-first offline configuration.",
+            )
+            cls._last_execution_result = res
+            return res
 
         # 2. Privacy Policy Gate
         outbound_req = OutboundRequest(
@@ -158,15 +239,22 @@ class WebIntelligenceController:
                     provider_status = "FAILURE"
                     provider_name = "WebFetcher"
             else:
-                # Fallback to search if no URL found
-                provider_calls += 1
-                search_results = GeminiSearchProvider.search(search_query, max_results=3)
+                # Fallback to configured search provider if no URL found
+                search_results, extra_calls = WebIntelligenceController._run_configured_search(
+                    search_query, max_results=3
+                )
+                provider_calls += extra_calls
                 raw_items.extend(search_results)
 
         elif action_type in [ACTION_WEB_SEARCH, ACTION_WEB_RESEARCH]:
             max_r = 5 if action_type == ACTION_WEB_RESEARCH else 4
-            provider_calls += 1
-            search_results = GeminiSearchProvider.search(search_query, max_results=max_r)
+            search_results, extra_calls = WebIntelligenceController._run_configured_search(
+                search_query,
+                max_results=max_r,
+                location=getattr(qu, "location", None) if qu else None,
+                topic=getattr(qu, "topic", None) if qu else None,
+            )
+            provider_calls += extra_calls
             raw_items.extend(search_results)
 
         # 4. Check Provider Failure

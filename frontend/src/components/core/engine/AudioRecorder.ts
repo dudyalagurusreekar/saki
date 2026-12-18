@@ -1,16 +1,18 @@
 /**
- * Saki Browser Audio Recorder & Intelligent VAD Engine
+ * Saki Browser Audio Recorder & Intelligent Adaptive VAD Engine (Phase 4.0 Remediation)
  * Captures microphone audio via Web Audio API, provides local Voice Activity Detection (VAD)
- * with 2.0-second silence auto-submission, debounce noise rejection, live countdowns,
- * and encodes raw PCM directly into standard 16kHz 16-bit mono WAV format for Saki's local brain.
+ * with adaptive ambient noise-floor measurement, silence auto-submission, debounce noise rejection,
+ * device selection support, and encodes raw PCM directly into standard 16kHz 16-bit mono WAV format.
  */
 
-export const DEFAULT_SILENCE_TIMEOUT_MS = 2000;
-export const DEFAULT_SPEECH_THRESHOLD = 0.015;
-export const DEFAULT_MIN_SPEECH_FRAMES = 2; // ~170ms sustained frames to reject clicks/spikes
+export const DEFAULT_SILENCE_TIMEOUT_MS = 3000; // 3.0s silence window before auto-submitting in loop mode
+export const DEFAULT_SPEECH_THRESHOLD = 0.0022;  // Sensitive threshold calibrated for laptop/built-in mics
+export const DEFAULT_MIN_SPEECH_FRAMES = 2;      // ~85ms sustained frames to reject transient clicks
+export const CALIBRATION_FRAME_COUNT = 3;        // ~125ms quick ambient noise baseline sampling
 
 export type VADState =
   | "IDLE"
+  | "CALIBRATING"
   | "SPEAKING"
   | "SILENCE_DETECTED"
   | "SILENCE_COUNTDOWN"
@@ -34,15 +36,22 @@ export interface VADDiagnostics {
   audioBlobSize: number;
   sendVoiceTurnCalled: boolean;
   silenceGeneration: number;
+  ambientNoiseFloor: number;
+  effectiveThreshold: number;
 }
 
 export interface AudioRecorderOptions {
-  sampleRate?: number;
-  silenceTimeoutMs?: number;      // Default: 2000ms (2.0s silence window)
-  speechThreshold?: number;       // RMS amplitude threshold (Default: 0.015)
-  enableAutoSubmit?: boolean;     // Enable natural end-of-speech auto-submission
-  onVolumeChange?: (volume: number) => void;
+  sampleRate?: number;             // Default: 16000
+  silenceTimeoutMs?: number;       // Default: 1800ms
+  speechThreshold?: number;        // RMS amplitude threshold (Default: 0.006)
+  minSpeechDurationMs?: number;    // Minimum speech duration to consider valid (Default: 200ms)
+  enableAutoSubmit?: boolean;      // Enable natural end-of-speech auto-submission (Default: true)
+  enableAdaptiveNoiseFloor?: boolean; // Dynamically adapt threshold above room baseline (Default: true)
+  initialStandby?: boolean;        // Start in low-power barge-in standby monitoring mode
+  deviceId?: string;               // Optional explicit audio input deviceId
+  onVolumeChange?: (volume: number, rawRms?: number) => void;
   onSpeechStart?: () => void;
+  onBargeInDetected?: () => void;
   onSpeechResumed?: () => void;
   onSilenceStart?: () => void;
   onSilenceCountdown?: (remainingSec: number, fraction: number) => void;
@@ -60,7 +69,6 @@ export class AudioRecorder {
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private scriptProcessor: ScriptProcessorNode | null = null;
   private muteGainNode: GainNode | null = null;
-  private dummyDestinationNode: AudioNode | null = null;
   private pcmChunks: Float32Array[] = [];
   private totalSamples: number = 0;
   private isRecording: boolean = false;
@@ -68,7 +76,7 @@ export class AudioRecorder {
   private options: AudioRecorderOptions;
   private sampleRate: number = 16000;
 
-  // VAD state tracking
+  // Adaptive VAD state tracking
   private state: VADState = "IDLE";
   private consecutiveSpeechFrames: number = 0;
   private hasSpokenInUtterance: boolean = false;
@@ -76,20 +84,52 @@ export class AudioRecorder {
   private silenceFinalizeTimer: ReturnType<typeof setTimeout> | null = null;
   private silenceGeneration: number = 0;
   private turnId: string;
+  private ambientNoiseFloor: number = 0.002;
+  private calibrationFramesCount: number = 0;
+  private effectiveThreshold: number = DEFAULT_SPEECH_THRESHOLD;
+  private standbyMode: boolean = false;
+  private preRollChunks: Float32Array[] = [];
+  private preRollSamples: number = 0;
 
   // Diagnostics tracking
   private diagnostics: VADDiagnostics;
+  private connectedAnalyzer: { disconnectStreamIfMatches?: (stream: MediaStream | null) => void } | null = null;
 
   constructor(options: AudioRecorderOptions = {}) {
     this.options = {
       silenceTimeoutMs: DEFAULT_SILENCE_TIMEOUT_MS,
       speechThreshold: DEFAULT_SPEECH_THRESHOLD,
       enableAutoSubmit: true,
+      enableAdaptiveNoiseFloor: true,
+      minSpeechDurationMs: 200,
       ...options,
     };
+    this.effectiveThreshold = this.options.speechThreshold ?? DEFAULT_SPEECH_THRESHOLD;
     this.turnId = `turn-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
     this.diagnostics = this.createDefaultDiagnostics();
+
+    // Listen for tab visibility changes to resume suspended context if necessary
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this.handleVisibilityChange);
+    }
   }
+
+  private handleVisibilityChange = async (): Promise<void> => {
+    if (
+      typeof document !== "undefined" &&
+      document.visibilityState === "visible" &&
+      this.audioContext &&
+      this.audioContext.state === "suspended" &&
+      this.isRecording
+    ) {
+      try {
+        await this.audioContext.resume();
+        console.log("[AudioRecorder] Resumed AudioContext on tab visibility change");
+      } catch (err) {
+        console.warn("[AudioRecorder] Failed to resume AudioContext on visibility change:", err);
+      }
+    }
+  };
 
   private createDefaultDiagnostics(): VADDiagnostics {
     return {
@@ -109,6 +149,8 @@ export class AudioRecorder {
       audioBlobSize: 0,
       sendVoiceTurnCalled: false,
       silenceGeneration: 0,
+      ambientNoiseFloor: this.ambientNoiseFloor,
+      effectiveThreshold: this.effectiveThreshold,
     };
   }
 
@@ -132,8 +174,43 @@ export class AudioRecorder {
     return this.state;
   }
 
+  public setAutoSubmit(enabled: boolean): void {
+    this.options.enableAutoSubmit = enabled;
+    if (!enabled) {
+      this.clearSilenceTimers();
+    } else if (this.state === "SILENCE_COUNTDOWN" && this.hasSpokenInUtterance) {
+      this.silenceGeneration++;
+      this.startSilenceFinalization(
+        this.options.silenceTimeoutMs ?? DEFAULT_SILENCE_TIMEOUT_MS,
+        this.silenceGeneration
+      );
+    }
+  }
+
   /**
-   * Requests microphone access and begins listening with active VAD.
+   * Enumerates available microphone hardware devices on the system.
+   */
+  public static async getAvailableMicrophones(): Promise<Array<{ deviceId: string; label: string; isDefault: boolean }>> {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) {
+      return [];
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const audioInputs = devices.filter((d) => d.kind === "audioinput");
+      return audioInputs.map((d, idx) => ({
+        deviceId: d.deviceId,
+        label: d.label || `Microphone ${idx + 1}`,
+        isDefault: d.deviceId === "default" || idx === 0,
+      }));
+    } catch (err) {
+      console.warn("[AudioRecorder] Failed to enumerate audio devices:", err);
+      return [];
+    }
+  }
+
+  /**
+   * Requests microphone access and begins listening with active adaptive VAD.
+   * Ensures AudioContext is unlocked synchronously within user gesture callstack.
    */
   public async start(): Promise<boolean> {
     if (this.isRecording) return true;
@@ -149,54 +226,90 @@ export class AudioRecorder {
       this.totalSamples = 0;
       this.consecutiveSpeechFrames = 0;
       this.hasSpokenInUtterance = false;
-      this.state = "IDLE";
+      this.state = "CALIBRATING";
       this.silenceStartTimestamp = null;
       this.isFinalizing = false;
       this.silenceGeneration = 0;
+      this.calibrationFramesCount = 0;
+      this.ambientNoiseFloor = 0.002;
+      this.effectiveThreshold = this.options.speechThreshold ?? DEFAULT_SPEECH_THRESHOLD;
+      this.standbyMode = Boolean(this.options.initialStandby);
+      this.preRollChunks = [];
+      this.preRollSamples = 0;
       this.turnId = `turn-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
       this.diagnostics = this.createDefaultDiagnostics();
       this.diagnostics.recordingStarted = true;
       this.clearSilenceTimers();
 
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-
-      this.mediaStream = stream;
-
-      // Connect microphone stream directly to Core AudioAnalyzer strictly for visual metrics during LISTENING
-      try {
-        const { SakiVoicePlayer } = await import("./SakiVoicePlayer");
-        SakiVoicePlayer.getInstance().getAnalyzer().connectMediaStream(stream);
-      } catch (e) {
-        console.warn("[AudioRecorder] Could not connect stream to AudioAnalyzer:", e);
-      }
-
+      // 1. SYNCHRONOUS AudioContext instantiation to satisfy browser autoplay requirements
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) {
         throw new Error("Web Audio API is not supported in this browser.");
       }
 
-      const ctx = new AudioCtx();
-      this.audioContext = ctx;
+      // Reuse existing or create new AudioContext
+      let ctx = this.audioContext;
+      if (!ctx || ctx.state === "closed") {
+        ctx = new AudioCtx();
+        this.audioContext = ctx;
+      }
+
+      // Synchronously initiate resume if suspended
+      if (ctx.state === "suspended") {
+        ctx.resume().catch(() => {});
+      }
+
       this.sampleRate = ctx.sampleRate;
 
+      // 2. Microphone Stream Acquisition with deviceId and audio processing constraints
+      const audioConstraints: MediaTrackConstraints = {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      };
+
+      if (this.options.deviceId && this.options.deviceId !== "default") {
+        audioConstraints.deviceId = { ideal: this.options.deviceId };
+      }
+
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: audioConstraints,
+        });
+      } catch (constraintErr) {
+        console.warn("[AudioRecorder] Preferred mic constraints failed, falling back to default audio:", constraintErr);
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+
+      this.mediaStream = stream;
+
+      // Ensure AudioContext is fully active after awaiting getUserMedia promise
       if (ctx.state === "suspended") {
         await ctx.resume();
       }
 
-      const source = ctx.createMediaStreamSource(stream);
-      // 4096 buffer size at 48kHz ~ 85ms per frame; at 16kHz ~ 256ms per frame
-      const processor = ctx.createScriptProcessor(4096, 1, 1);
+      // Connect microphone stream directly to Core AudioAnalyzer for visual spectrum metrics
+      try {
+        const { SakiVoicePlayer } = await import("./SakiVoicePlayer");
+        if (this.mediaStream === stream && !this.isFinalizing) {
+          const analyzer = SakiVoicePlayer.getInstance().getAnalyzer();
+          analyzer.connectMediaStream(stream);
+          this.connectedAnalyzer = analyzer;
+        }
+      } catch (e) {
+        console.warn("[AudioRecorder] Could not connect stream to AudioAnalyzer:", e);
+      }
 
-      // Create a zero-gain mute node
+      // 3. Audio Node Graph Setup
+      const source = ctx.createMediaStreamSource(stream);
+      // 2048 buffer size at 48kHz ~ 42ms per frame for snappy ChatGPT-like VAD responsiveness
+      const processor = ctx.createScriptProcessor(2048, 1, 1);
+
+      // Create a zero-gain mute node to prevent acoustic feedback to speakers
       const muteGain = ctx.createGain();
-      muteGain.gain.value = 0.0;
+      muteGain.gain.setValueAtTime(0.0, ctx.currentTime);
 
       processor.onaudioprocess = (e: AudioProcessingEvent) => {
         // Zero output buffer to guarantee 0 audio leak to destination
@@ -208,45 +321,70 @@ export class AudioRecorder {
         if (!this.isRecording || this.isFinalizing) return;
         const inputData = e.inputBuffer.getChannelData(0);
 
-        // Store PCM frame for output WAV encoding
-        const copy = new Float32Array(inputData);
-        this.pcmChunks.push(copy);
-        this.totalSamples += copy.length;
-
-        // 1. Calculate RMS volume & normalized level
+        // Calculate RMS volume & normalized level
         let sum = 0;
         for (let i = 0; i < inputData.length; i++) {
           sum += inputData[i] * inputData[i];
         }
         const rms = Math.sqrt(sum / inputData.length);
-        const normalizedVol = Math.min(1.0, Math.max(0.0, rms * 5.0));
-        this.options.onVolumeChange?.(normalizedVol);
+        const normalizedVol = Math.min(1.0, Math.max(0.0, rms * 8.0));
+        this.options.onVolumeChange?.(normalizedVol, rms);
 
-        // 2. Intelligent VAD & Natural End-of-Speech Management
+        const copy = new Float32Array(inputData);
+        if (this.standbyMode) {
+          // Maintain a ~250ms rolling pre-roll buffer during Saki playback so barge-in never drops first syllables
+          const maxPreRoll = Math.max(4096, Math.round(this.sampleRate * 0.25));
+          this.preRollChunks.push(copy);
+          this.preRollSamples += copy.length;
+          while (this.preRollSamples > maxPreRoll && this.preRollChunks.length > 1) {
+            const removed = this.preRollChunks.shift();
+            if (removed) this.preRollSamples -= removed.length;
+          }
+          const bargeThreshold = Math.max(this.effectiveThreshold * 2.4, 0.012);
+          if (rms >= bargeThreshold) {
+            this.consecutiveSpeechFrames++;
+            if (this.consecutiveSpeechFrames >= DEFAULT_MIN_SPEECH_FRAMES + 1) {
+              this.standbyMode = false;
+              this.pcmChunks = this.preRollChunks;
+              this.totalSamples = this.preRollSamples;
+              this.preRollChunks = [];
+              this.preRollSamples = 0;
+              this.hasSpokenInUtterance = true;
+              this.state = "SPEAKING";
+              this.diagnostics.state = "SPEAKING";
+              this.diagnostics.speechDetected = true;
+              this.diagnostics.speechStartedAt = getMonotonicNow();
+              this.clearSilenceTimers();
+              this.options.onBargeInDetected?.();
+              this.options.onSpeechStart?.();
+            }
+          } else {
+            this.consecutiveSpeechFrames = 0;
+          }
+          return;
+        }
+
+        // Store PCM frame for output WAV encoding
+        this.pcmChunks.push(copy);
+        this.totalSamples += copy.length;
+
+        // Adaptive VAD & Natural End-of-Speech Management
         this.processVADFrame(rms);
       };
 
-      // Safest supported silent-output technique:
-      // Connect processor to an in-memory MediaStreamDestination (null sink)
-      // or to an unrouted gain node. NEVER connect to ctx.destination!
-      let dummySink: AudioNode | null = null;
-      if (typeof ctx.createMediaStreamDestination === "function") {
-        dummySink = ctx.createMediaStreamDestination();
-        source.connect(processor);
-        processor.connect(dummySink);
-      } else {
-        source.connect(processor);
-        processor.connect(muteGain);
-        // Note: muteGain is deliberately NEVER connected to ctx.destination
-      }
+      // CRITICAL FIX: Connect source -> processor -> muteGain -> ctx.destination
+      // muteGain.gain = 0.0 guarantees zero audible leak to speakers.
+      // Connecting downstream to ctx.destination keeps the Web Audio rendering pipeline active in all modern browsers!
+      source.connect(processor);
+      processor.connect(muteGain);
+      muteGain.connect(ctx.destination);
 
       this.sourceNode = source;
       this.scriptProcessor = processor;
       this.muteGainNode = muteGain;
-      this.dummyDestinationNode = dummySink;
       this.isRecording = true;
 
-      console.log(`[VAD Diagnostics] Microphone capture started (turnId=${this.turnId}, sampleRate=${this.sampleRate})`);
+      console.log(`[VAD Diagnostics] Microphone capture active (turnId=${this.turnId}, sampleRate=${this.sampleRate}, device=${this.options.deviceId || "default"})`);
       return true;
     } catch (err: unknown) {
       this.cleanup();
@@ -257,14 +395,40 @@ export class AudioRecorder {
   }
 
   /**
-   * Evaluates each audio frame against VAD thresholds and manages natural end-of-speech auto-finalization.
+   * Evaluates each audio frame against adaptive VAD thresholds and manages natural end-of-speech auto-finalization.
    */
   public processVADFrame(rms: number): void {
-    const threshold = this.options.speechThreshold ?? DEFAULT_SPEECH_THRESHOLD;
+    const configuredThreshold = this.options.speechThreshold ?? DEFAULT_SPEECH_THRESHOLD;
     const silenceTimeout = this.options.silenceTimeoutMs ?? DEFAULT_SILENCE_TIMEOUT_MS;
     const now = getMonotonicNow();
 
-    if (rms >= threshold) {
+    // 1. Quick Ambient Noise Floor Calibration (~125ms) — allow strong immediate speech to break out cleanly
+    if (this.calibrationFramesCount < CALIBRATION_FRAME_COUNT && this.options.enableAdaptiveNoiseFloor !== false) {
+      if (rms >= Math.max(0.015, configuredThreshold * 3.0)) {
+        // User started speaking immediately after clicking mic: skip remaining calibration!
+        this.calibrationFramesCount = CALIBRATION_FRAME_COUNT;
+        this.effectiveThreshold = configuredThreshold;
+      } else {
+        this.ambientNoiseFloor = (this.ambientNoiseFloor * this.calibrationFramesCount + rms) / (this.calibrationFramesCount + 1);
+        this.calibrationFramesCount++;
+        // Cap effectiveThreshold so initial noise bursts never deafen the detector
+        this.effectiveThreshold = Math.min(
+          0.025,
+          Math.max(configuredThreshold, this.ambientNoiseFloor * 1.5 + 0.0015)
+        );
+        this.diagnostics.ambientNoiseFloor = this.ambientNoiseFloor;
+        this.diagnostics.effectiveThreshold = this.effectiveThreshold;
+        return;
+      }
+    }
+
+    if (this.state === "CALIBRATING") {
+      this.state = "IDLE";
+      this.diagnostics.state = "IDLE";
+    }
+
+    // 2. Speech vs Silence Evaluation
+    if (rms >= this.effectiveThreshold) {
       // Speech frame detected
       this.consecutiveSpeechFrames++;
 
@@ -288,16 +452,16 @@ export class AudioRecorder {
             this.diagnostics.speechDetected = true;
             this.diagnostics.speechStartedAt = now;
             this.clearSilenceTimers();
-            console.log(`[VAD Diagnostics] Speech onset detected (turnId=${this.turnId}, rms=${rms.toFixed(4)})`);
+            console.log(`[VAD Diagnostics] Speech onset detected (turnId=${this.turnId}, rms=${rms.toFixed(4)}, thresh=${this.effectiveThreshold.toFixed(4)})`);
             this.options.onSpeechStart?.();
           }
         }
       }
     } else {
       // Low energy / silence frame: Reset consecutive speech frame counter
-      // This prevents single noise spikes during silence from falsely resuming speech
       this.consecutiveSpeechFrames = 0;
 
+      // Only initiate silence countdown if the user has actually spoken in this turn
       if (this.hasSpokenInUtterance) {
         if (this.state === "SPEAKING") {
           // Transition from SPEAKING to SILENCE_COUNTDOWN
@@ -378,6 +542,14 @@ export class AudioRecorder {
    */
   public async finalizeCurrentUtterance(): Promise<{ blob: Blob; base64: string; durationSec: number } | null> {
     if (this.isFinalizing) return null;
+
+    // Prevent submission of empty recordings where no speech was captured
+    if (this.totalSamples === 0 || !this.hasSpokenInUtterance) {
+      console.warn("[AudioRecorder] Utterance finalization skipped: zero samples or no speech detected.");
+      this.cleanup();
+      return null;
+    }
+
     this.isFinalizing = true;
     this.state = "FINALIZING";
     this.diagnostics.state = "FINALIZING";
@@ -392,8 +564,8 @@ export class AudioRecorder {
       this.diagnostics.audioBlobSize = payload.blob.size;
       this.diagnostics.audioDurationMs = payload.durationSec * 1000;
 
-      // Audio validation: Reject empty or malformed recordings
-      if (payload.blob.size === 0 || payload.durationSec < 0.1) {
+      // Audio validation: Reject empty or micro recordings (<150ms or <=44 byte header)
+      if (payload.blob.size <= 44 || payload.durationSec < 0.15) {
         console.warn(`[AudioRecorder] Audio validation failed (blobSize=${payload.blob.size}, duration=${payload.durationSec.toFixed(2)}s). Utterance discarded.`);
         this.cleanup();
         return null;
@@ -417,6 +589,13 @@ export class AudioRecorder {
     if (!this.isRecording) {
       throw new Error("AudioRecorder is not actively recording.");
     }
+
+    // Safety check against zero samples
+    if (this.totalSamples === 0 || this.pcmChunks.length === 0) {
+      this.cleanup();
+      throw new Error("No audio samples captured from microphone. Please ensure microphone is active and not muted.");
+    }
+
     this.isFinalizing = true;
     this.state = "FINALIZING";
     this.diagnostics.state = "FINALIZING";
@@ -451,7 +630,7 @@ export class AudioRecorder {
       offset += chunk.length;
     }
 
-    // 2. Resample to standard 16kHz for Whisper
+    // 2. Resample to standard 16kHz for Faster-Whisper
     const resampledPcm = this.resampleTo16k(mergedPcm, this.sampleRate);
     const durationSec = Math.max(0.1, resampledPcm.length / 16000.0);
 
@@ -509,9 +688,9 @@ export class AudioRecorder {
     view.setUint16(20, 1, true); // PCM format
     view.setUint16(22, 1, true); // Mono channel
     view.setUint32(24, sampleRate, true);
-    view.setUint32(28, sampleRate * 2, true); // Byte rate
-    view.setUint16(32, 2, true); // Block align
-    view.setUint16(34, 16, true); // 16 bits
+    view.setUint32(28, sampleRate * 2, true); // Byte rate (16000 * 1 * 2)
+    view.setUint16(32, 2, true); // Block align (1 * 16 / 8)
+    view.setUint16(34, 16, true); // 16 bits per sample
 
     // data sub-chunk
     this.writeString(view, 36, "data");
@@ -527,7 +706,7 @@ export class AudioRecorder {
     return buffer;
   }
 
-  private writeString(view: DataView, offset: number, str: string) {
+  private writeString(view: DataView, offset: number, str: string): void {
     for (let i = 0; i < str.length; i++) {
       view.setUint8(offset + i, str.charCodeAt(i));
     }
@@ -551,11 +730,16 @@ export class AudioRecorder {
     this.isFinalizing = false;
     this.clearSilenceTimers();
 
-    try {
-      import("./SakiVoicePlayer").then(({ SakiVoicePlayer }) => {
-        SakiVoicePlayer.getInstance().getAnalyzer().disconnectSource();
-      }).catch(() => {});
-    } catch {}
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.handleVisibilityChange);
+    }
+
+    if (this.connectedAnalyzer && this.mediaStream) {
+      try {
+        this.connectedAnalyzer.disconnectStreamIfMatches?.(this.mediaStream);
+      } catch {}
+    }
+    this.connectedAnalyzer = null;
 
     if (this.scriptProcessor) {
       try {
@@ -569,13 +753,6 @@ export class AudioRecorder {
         this.muteGainNode.disconnect();
       } catch {}
       this.muteGainNode = null;
-    }
-
-    if (this.dummyDestinationNode) {
-      try {
-        this.dummyDestinationNode.disconnect();
-      } catch {}
-      this.dummyDestinationNode = null;
     }
 
     if (this.sourceNode) {
@@ -601,5 +778,22 @@ export class AudioRecorder {
 
     this.pcmChunks = [];
     this.totalSamples = 0;
+    this.preRollChunks = [];
+    this.preRollSamples = 0;
+    this.standbyMode = false;
+  }
+
+  public setStandbyMode(enabled: boolean): void {
+    this.standbyMode = enabled;
+    if (enabled) {
+      this.pcmChunks = [];
+      this.totalSamples = 0;
+      this.preRollChunks = [];
+      this.preRollSamples = 0;
+      this.hasSpokenInUtterance = false;
+      this.consecutiveSpeechFrames = 0;
+      this.state = "IDLE";
+      this.clearSilenceTimers();
+    }
   }
 }

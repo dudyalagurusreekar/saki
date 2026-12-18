@@ -10,11 +10,17 @@ import InputBox from "./InputBox";
 import MemoryModal from "./MemoryModal";
 import SettingsModal from "./SettingsModal";
 import SkyBackground from "./SkyBackground";
+import { AvatarWebSocketClient } from "../lib/avatarWebSocket";
+import { WakeWordDetector } from "./core/engine/WakeWordDetector";
+import { AvatarBehaviorCommand, AvatarPosture, EnvironmentInteractionKind, VisemeTrajectory } from "./avatar/types";
 import { SakiVoicePlayer } from "./core/engine/SakiVoicePlayer";
+import AvatarExperiencePage from "./avatar/AvatarExperiencePage";
+import { LanguageMode, languageModeToSpeechLang } from "./LanguageSelector";
 import { 
   streamChat, 
   executeVoiceTurn,
-  fetchSpeechAudio,
+  synthesizeSpeechWithVisemes,
+  triggerEnvironmentInteraction,
   interruptVoice,
   getHealth, 
   getBrainStatus, 
@@ -25,7 +31,10 @@ import {
   getConversation, 
   createConversation,
   subscribeToStateStream,
+  submitCloudConsentDecision,
   ChatAttachment,
+  CloudConsentChallenge,
+  GroundingSource,
   GroupedConversations,
   BrainStatusData,
   AppSettings,
@@ -35,9 +44,12 @@ import {
 } from "../lib/api";
 
 interface Message {
+  id?: string;
   role: string;
   content: string;
   attachments?: ChatAttachment[];
+  groundingSources?: GroundingSource[];
+  retrievedAt?: string | null;
 }
 
 interface MemoryDataStructure {
@@ -80,9 +92,11 @@ interface PipelineDiagnostics {
   model?: string;
   mode?: string;
   task?: string;
+  emotion?: string;
+  switched?: boolean;
 }
 
-export default function ChatWindow({ initialView = "chat" }: { initialView?: "chat" | "core" }) {
+export default function ChatWindow({ initialView = "chat" }: { initialView?: "chat" | "core" | "voice" | "avatar" }) {
   const [messages, setMessages] = useState<Message[]>([
     { role: "assistant", content: "Saki Core online. Neural matrix initialized. Ready for operations and dialogue. 🌸" }
   ]);
@@ -94,15 +108,75 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
   const [lastTranscript, setLastTranscript] = useState<string>("");
   const [lastResponse, setLastResponse] = useState<string>("");
   const [diagnostics, setDiagnostics] = useState<PipelineDiagnostics | null>(null);
+  const [pendingConsent, setPendingConsent] = useState<CloudConsentChallenge | null>(null);
+  const [consentLocationInput, setConsentLocationInput] = useState("");
+  const [isResolvingConsent, setIsResolvingConsent] = useState(false);
   
-  // Primary Experience View: "chat" (practical workspace) vs "core" (dedicated black-screen visual presence)
-  const [activeView, setActiveView] = useState<"chat" | "core">(initialView);
+  // Primary Experience View: "chat" vs "voice" (Saki Core) vs "avatar" (Immersive 3D Room)
+  const resolvedInitialView = initialView === "core" ? "voice" : initialView;
+  const [activeView, setActiveView] = useState<"chat" | "core" | "voice" | "avatar">(resolvedInitialView);
+  const [activeConvId, setActiveConvId] = useState<string>("default-session");
   
   // Layout toggles
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isBrainOpen, setIsBrainOpen] = useState(false);
   const [isMemoryOpen, setIsMemoryOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [languageMode, setLanguageMode] = useState<LanguageMode>("AUTO");
+
+  // 3D Avatar & Real-Time Sync States
+  const [currentAnimation, setCurrentAnimation] = useState<string>("SAKI_idle_breathing");
+  const [behaviorCommand, setBehaviorCommand] = useState<AvatarBehaviorCommand | null>(null);
+  const [activeTrajectory, setActiveTrajectory] = useState<VisemeTrajectory | null>(null);
+  const [posture, setPosture] = useState<AvatarPosture>("standing");
+  const [listenTrigger, setListenTrigger] = useState<number>(0);
+  const [audioEnergy] = useState<number>(0);
+  const [currentAudioTime] = useState<number>(0);
+  const [wsConnected, setWsConnected] = useState<boolean>(false);
+  const [proactiveEnabled, setProactiveEnabled] = useState<boolean>(true);
+  const [wakeWordAlert, setWakeWordAlert] = useState<string | null>(null);
+
+  const avatarWsRef = useRef<AvatarWebSocketClient | null>(null);
+  const wakeWordRef = useRef<WakeWordDetector | null>(null);
+  const handleStopRef = useRef<(fromRemoteInterrupt?: boolean) => void>(() => {});
+  const activeTurnIdRef = useRef<string | null>(null);
+  const isVoiceActiveRef = useRef<boolean>(false);
+  const isTypingRef = useRef<boolean>(false);
+  const sakiStateRef = useRef<SakiState>("IDLE");
+  const activeViewRef = useRef(activeView);
+  const languageModeRef = useRef<LanguageMode>("AUTO");
+  const hasInitializedConvRef = useRef<boolean>(false);
+  const hasUserInteractedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    isVoiceActiveRef.current = isVoiceActive;
+  }, [isVoiceActive]);
+
+  useEffect(() => {
+    isTypingRef.current = isTyping;
+  }, [isTyping]);
+
+  useEffect(() => {
+    sakiStateRef.current = sakiState;
+  }, [sakiState]);
+
+  useEffect(() => {
+    activeViewRef.current = activeView;
+  }, [activeView]);
+
+  useEffect(() => {
+    languageModeRef.current = languageMode;
+  }, [languageMode]);
+
+  const switchView = useCallback((nextView: "chat" | "voice" | "avatar") => {
+    setActiveView(nextView);
+    if (typeof window !== "undefined") {
+      const targetPath = nextView === "chat" ? "/" : `/${nextView}`;
+      if (window.location.pathname !== targetPath) {
+        window.history.replaceState(null, "", targetPath);
+      }
+    }
+  }, []);
 
   // Responsive sidebar check
   useEffect(() => {
@@ -119,25 +193,179 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
     };
   }, []);
 
-  // Wire SakiVoicePlayer state transitions to Saki State Engine
+  // Avatar WebSocket Bridge Connection (SakiAvatarViewport reads SakiVoicePlayer clock directly at 60Hz)
   useEffect(() => {
-    SakiVoicePlayer.getInstance().setOnStateChange((state, activity) => {
-      setSakiState(state);
-      if (activity !== undefined) {
-        setSakiActivity(activity);
+    const wsClient = new AvatarWebSocketClient(
+      activeConvId,
+      "desktop_nextjs_client",
+      {
+        onConnected: () => {
+          setWsConnected(true);
+        },
+        onDisconnected: () => {
+          setWsConnected(false);
+        },
+        onVisemes: (traj) => {
+          if (traj.turn_id && activeTurnIdRef.current && traj.turn_id !== activeTurnIdRef.current) {
+            return;
+          }
+          setActiveTrajectory(traj);
+        },
+        onBehavior: (cmd) => {
+          if (cmd.turn_id && activeTurnIdRef.current && cmd.turn_id !== activeTurnIdRef.current) {
+            return;
+          }
+          setBehaviorCommand(cmd);
+          if (cmd.state) {
+            const tgt = cmd.state as SakiState;
+            setSakiState(tgt === "SPEAKING" && !SakiVoicePlayer.getInstance().getIsPlaying() ? "THINKING" : tgt);
+          }
+          if (cmd.posture === "seated" || cmd.posture === "standing") {
+            setPosture(cmd.posture);
+          }
+          const clip = cmd.animation_id || cmd.clip;
+          if (clip) {
+            setCurrentAnimation(clip);
+          }
+        },
+        onProactive: (cmd) => {
+          setBehaviorCommand(cmd);
+          const clip = cmd.animation_id || cmd.clip;
+          if (clip) {
+            setCurrentAnimation(clip);
+          }
+        },
+        onInterrupted: (tid) => {
+          if (tid && activeTurnIdRef.current && tid !== activeTurnIdRef.current) {
+            return;
+          }
+          handleStopRef.current(true);
+        },
       }
-    });
+    );
+
+    wsClient.connect();
+    avatarWsRef.current = wsClient;
+
     return () => {
-      SakiVoicePlayer.getInstance().setOnStateChange(null);
+      wsClient.disconnect();
     };
-  }, []);
+  }, [activeConvId]);
+
+  const syncAvatarPhase = useCallback(
+    async (phase: "LISTENING" | "IDLE", micState: string = "granted") => {
+      if (phase === "LISTENING") {
+        setSakiState("LISTENING");
+        setSakiActivity("Listening...");
+      } else if (!SakiVoicePlayer.getInstance().getIsPlaying()) {
+        setSakiState((prev) => (prev === "LISTENING" ? "IDLE" : prev));
+      }
+      try {
+        const host = typeof window !== "undefined" ? window.location.hostname : "127.0.0.1";
+        await fetch(`http://${host}:8000/api/v1/saki/behavior/phase`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phase, conversation_id: activeConvId, mic_state: micState }),
+        });
+      } catch {
+        // Non-fatal offline fallback
+      }
+    },
+    [activeConvId]
+  );
+
+  const toggleProactiveBehavior = useCallback(async () => {
+    const nextVal = !proactiveEnabled;
+    setProactiveEnabled(nextVal);
+    try {
+      const host = typeof window !== "undefined" ? window.location.hostname : "127.0.0.1";
+      await fetch(`http://${host}:8000/api/v1/saki/behavior/proactive/config`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: nextVal }),
+      });
+    } catch {
+      // ignore offline
+    }
+  }, [proactiveEnabled]);
+
+  // Controlled zero-LLM autonomous idle micro-reaction evaluator in Avatar mode
+  useEffect(() => {
+    if (activeView !== "avatar" || !proactiveEnabled || sakiState !== "IDLE" || isTyping) return;
+    const host = typeof window !== "undefined" ? window.location.hostname : "127.0.0.1";
+    const timer = setInterval(() => {
+      fetch(`http://${host}:8000/api/v1/saki/behavior/proactive/evaluate?conversation_id=${encodeURIComponent(activeConvId)}`, {
+        method: "POST",
+      }).catch(() => {});
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [activeView, proactiveEnabled, sakiState, isTyping, activeConvId]);
+
+  // Local "Hey Saki" Wake-Word Engine (active only while IDLE in interactive Voice/Avatar views)
+  useEffect(() => {
+    const detector = new WakeWordDetector({
+      wakeWords: ["hey saki", "hi saki", "okay saki"],
+      onWakeWord: (kw) => {
+        if (
+          isVoiceActiveRef.current ||
+          isTypingRef.current ||
+          sakiStateRef.current !== "IDLE" ||
+          activeViewRef.current === "chat"
+        ) {
+          return;
+        }
+        console.log(`[ChatWindow] Wake-word triggered: "${kw}"`);
+        setWakeWordAlert(`"Hey Saki" detected! Listening...`);
+        setTimeout(() => setWakeWordAlert(null), 3500);
+
+        setIsVoiceActive(true);
+        setSakiState("LISTENING");
+        setSakiActivity("Listening via 'Hey Saki' activation...");
+        syncAvatarPhase("LISTENING", "granted");
+        setListenTrigger((prev) => prev + 1);
+      },
+    });
+
+    detector.setMuted(true);
+    wakeWordRef.current = detector;
+
+    return () => {
+      detector.destroy();
+      wakeWordRef.current = null;
+    };
+  }, [syncAvatarPhase]);
+
+  useEffect(() => {
+    const detector = wakeWordRef.current;
+    if (!detector) return;
+
+    const inInteractiveVoiceView = activeView === "voice" || activeView === "core" || activeView === "avatar";
+    const shouldMute = !inInteractiveVoiceView || isVoiceActive || isTyping || sakiState !== "IDLE";
+    if (shouldMute) {
+      detector.setMuted(true);
+      return;
+    }
+
+    // Brief settle delay after returning to IDLE so speaker echo never self-triggers wake word
+    const timer = setTimeout(() => {
+      if (
+        !isVoiceActiveRef.current &&
+        !isTypingRef.current &&
+        sakiStateRef.current === "IDLE" &&
+        (activeViewRef.current === "voice" || activeViewRef.current === "core" || activeViewRef.current === "avatar")
+      ) {
+        detector.setMuted(false);
+      }
+    }, 450);
+
+    return () => clearTimeout(timer);
+  }, [activeView, isVoiceActive, isTyping, sakiState]);
 
   // System & Telemetry Data
   const [healthStatus, setHealthStatus] = useState<"Online" | "Degraded" | "Offline">("Online");
   const [brainStatus, setBrainStatus] = useState<BrainStatusData | null>(null);
   const [userMemory, setUserMemory] = useState<MemoryDataStructure | null>(null);
   const [conversations, setConversations] = useState<GroupedConversations>({ today: [], yesterday: [], last_7_days: [], older: [] });
-  const [activeConvId, setActiveConvId] = useState<string>("default-session");
   const [appSettings, setAppSettings] = useState<AppSettings>({
     theme: "night_sky",
     core_quality: "auto",
@@ -177,8 +405,17 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
       if (m) setUserMemory(m as MemoryDataStructure);
       if (s) setAppSettings((prev) => ({ ...prev, ...s }));
       if (c) setConversations(c);
-      if (c?.active_id) {
+      if (c?.active_id && !hasInitializedConvRef.current && !hasUserInteractedRef.current) {
         setActiveConvId(c.active_id);
+        hasInitializedConvRef.current = true;
+        try {
+          const detail = await getConversation(c.active_id);
+          if (!hasUserInteractedRef.current && detail?.messages && detail.messages.length > 0) {
+            setMessages(detail.messages);
+          }
+        } catch {
+          // Keep default welcome message on first-run empty history
+        }
       }
     } catch (e) {
       console.warn("Telemetry fetch error:", e);
@@ -187,18 +424,29 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
 
   useEffect(() => {
     const initialTimer = setTimeout(refreshSystemData, 0);
-    const interval = setInterval(refreshSystemData, 10000);
+    const interval = setInterval(() => {
+      if (activeViewRef.current === "chat") {
+        refreshSystemData();
+      }
+    }, 10000);
     return () => {
       clearTimeout(initialTimer);
       clearInterval(interval);
     };
   }, [refreshSystemData]);
 
-  // SSE State Subscription
+  // SSE State Subscription (never let backend premature IDLE stomp active browser audio playback)
   useEffect(() => {
     const unsubscribe = subscribeToStateStream((event: SakiEvent) => {
       if (event.state) {
-        setSakiState(event.state);
+        if (event.state === "IDLE" && SakiVoicePlayer.getInstance().getIsPlaying()) {
+          return;
+        }
+        if (event.state === "SPEAKING" && !SakiVoicePlayer.getInstance().getIsPlaying()) {
+          setSakiState("THINKING");
+        } else {
+          setSakiState(event.state);
+        }
       }
       if (event.activity) {
         setSakiActivity(event.activity);
@@ -213,6 +461,7 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
   }, []);
 
   const handleNewChat = useCallback(async () => {
+    hasUserInteractedRef.current = true;
     try {
       const res = await createConversation();
       if (res) {
@@ -227,6 +476,7 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
   }, [refreshSystemData]);
 
   const handleSelectConversation = useCallback(async (id: string) => {
+    hasUserInteractedRef.current = true;
     try {
       const detail = await getConversation(id);
       if (detail) {
@@ -251,27 +501,93 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
   };
 
   const handleToggleVoice = () => {
-    setIsVoiceActive((prev) => !prev);
+    setIsVoiceActive((prev) => {
+      const next = !prev;
+      if (next && (activeViewRef.current === "avatar" || activeViewRef.current === "voice" || activeViewRef.current === "core")) {
+        setListenTrigger((c) => c + 1);
+      }
+      return next;
+    });
   };
 
-  const handleStop = () => {
+  const handleRoomInteract = useCallback(
+    async (interaction: EnvironmentInteractionKind) => {
+      const res = await triggerEnvironmentInteraction(interaction, activeConvId);
+      if (res?.command) {
+        const cmd = res.command;
+        setBehaviorCommand(cmd);
+        const clip = cmd.animation_id || cmd.clip;
+        if (clip) setCurrentAnimation(clip);
+        if (cmd.posture === "seated" || cmd.posture === "standing") {
+          setPosture(cmd.posture);
+        } else if (interaction === "sit_chair") {
+          setPosture("seated");
+        } else if (interaction === "stand_up") {
+          setPosture("standing");
+        }
+        if (cmd.state) {
+          setSakiState(cmd.state as SakiState);
+        }
+      } else {
+        // Optimistic offline fallback
+        const nextPosture: AvatarPosture = interaction === "sit_chair" ? "seated" : "standing";
+        const nextClip = interaction === "sit_chair" ? "SAKI_sit_down" : "SAKI_stand_up";
+        setPosture(nextPosture);
+        setCurrentAnimation(nextClip);
+        setBehaviorCommand({
+          clip: nextClip,
+          animation_id: nextClip,
+          posture: nextPosture,
+          interaction_target: interaction === "sit_chair" ? "chair" : null,
+          loop: false,
+        });
+      }
+    },
+    [activeConvId]
+  );
+
+  const handleStop = useCallback((fromRemoteInterrupt: boolean = false) => {
+    activeTurnIdRef.current = null;
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
-    // Instant voice barge-in / audio halt (< 10ms)
-    SakiVoicePlayer.getInstance().stopPlayback(true);
-    interruptVoice(activeConvId).catch(() => {});
+    // Instant voice barge-in / audio + viseme halt (< 10ms) and return cleanly to LISTENING
+    SakiVoicePlayer.getInstance().stopPlayback(!fromRemoteInterrupt);
+    setActiveTrajectory(null);
+    if (!fromRemoteInterrupt) {
+      interruptVoice(activeConvId).catch(() => {});
+    }
     setIsTyping(false);
-    setSakiState("IDLE");
-    setSakiActivity("Operation halted by user.");
-  };
+    isTypingRef.current = false;
+    setCurrentAnimation("SAKI_gentle_nod");
+    setSakiState("LISTENING");
+    setSakiActivity("Interrupted — listening...");
+  }, [activeConvId]);
+
+  useEffect(() => {
+    handleStopRef.current = handleStop;
+  }, [handleStop]);
 
   // Unified voice turn handler (Faster-Whisper STT -> Saki Brain -> Kokoro TTS -> Web Audio Playback)
-  const sendVoiceTurn = useCallback(async (audioBlob: Blob, audioBase64: string) => {
-    if (!audioBase64) return;
+  const sendVoiceTurn = useCallback(async (audioBlob: Blob, audioBase64: string, explicitLanguageMode?: LanguageMode) => {
+    if (!audioBase64 || audioBase64.trim().length === 0 || (audioBlob && audioBlob.size <= 44)) {
+      console.warn(`[VAD Diagnostics] Ignored empty or degenerate audio payload (blobSize=${audioBlob?.size || 0}, base64Len=${audioBase64?.length || 0})`);
+      return;
+    }
 
-    console.log(`[VAD Diagnostics] sendVoiceTurn called: audioBlobSize=${audioBlob?.size || 0} bytes, base64Length=${audioBase64.length}`);
+    hasUserInteractedRef.current = true;
+    const activeLangMode = explicitLanguageMode || languageModeRef.current;
+    const turnId = `vturn_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    activeTurnIdRef.current = turnId;
+    setActiveTrajectory(null);
+    console.log(`[VAD Diagnostics] sendVoiceTurn called: turnId=${turnId}, audioBlobSize=${audioBlob?.size || 0} bytes, base64Length=${audioBase64.length}, lang=${activeLangMode}`);
+
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    SakiVoicePlayer.getInstance().stopPlayback(false);
 
     setIsTyping(true);
     setSakiState("THINKING");
@@ -286,8 +602,14 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
         activeConvId,
         appSettings.tts_voice || "af_heart",
         appSettings.voice_speed || 1.0,
-        controller.signal
+        controller.signal,
+        activeLangMode,
+        turnId
       );
+
+      if (controller.signal.aborted || activeTurnIdRef.current !== turnId || turnRes?.interrupted) {
+        return;
+      }
 
       if (turnRes && turnRes.success) {
         const transcript = turnRes.transcript?.trim();
@@ -304,11 +626,9 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
             { role: "user", content: transcript },
             { role: "assistant", content: responseText || "Voice turn processed." }
           ]);
-        } else if (responseText) {
-          setMessages((prev) => [
-            ...prev,
-            { role: "assistant", content: responseText }
-          ]);
+        } else if (responseText && !transcript) {
+          // Empty speech / unvoiced audio: avoid spamming empty turns if loop is continuous
+          console.log("[VoiceLoop] Empty transcript returned; re-arming mic cleanly.");
         }
 
         if (turnRes.selected_model) {
@@ -332,26 +652,85 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
           setDetectedLanguage(turnRes.detected_language);
         }
 
-        // Play Kokoro / Indic TTS speech audio in browser
-        if (turnRes.audio_base64) {
-          setSakiState("SPEAKING");
-          setSakiActivity(`Saki speaking (${turnRes.voice_used || "af_heart"})...`);
-          
+        // Play Kokoro / Indic TTS speech audio in browser; only inject visemes + SPEAKING behavior once <audio>.onplay fires
+        const shouldPlayAudio = Boolean(turnRes.audio_base64) && (Boolean(transcript) || !isVoiceActiveRef.current);
+        if (shouldPlayAudio && turnRes.audio_base64) {
+          const finishVoiceTurn = () => {
+            if (activeTurnIdRef.current !== turnId) return;
+            setActiveTrajectory(null);
+            setSakiState("IDLE");
+            setSakiActivity("Voice turn complete. Ready.");
+            if (transcript) {
+              refreshSystemData();
+            }
+            if (isVoiceActiveRef.current) {
+              setTimeout(() => {
+                if (isVoiceActiveRef.current && activeTurnIdRef.current === turnId) {
+                  syncAvatarPhase("LISTENING", "granted");
+                  setListenTrigger((c) => c + 1);
+                } else {
+                  syncAvatarPhase("IDLE", "granted");
+                }
+              }, 350);
+            } else {
+              syncAvatarPhase("IDLE", "granted");
+            }
+          };
+
           await SakiVoicePlayer.getInstance().playSpeech(
             turnRes.audio_base64,
-            () => {
-              setSakiState("IDLE");
-              setSakiActivity("Voice turn complete. Ready.");
-            },
+            finishVoiceTurn,
             (err) => {
               console.warn("Audio playback error:", err);
-              setSakiState("IDLE");
-              setSakiActivity("Voice turn complete.");
+              finishVoiceTurn();
+            },
+            () => {
+              if (activeTurnIdRef.current !== turnId || controller.signal.aborted) {
+                SakiVoicePlayer.getInstance().stopPlayback(false);
+                return;
+              }
+              if (turnRes.behavior) {
+                setBehaviorCommand(turnRes.behavior);
+                const bClip = turnRes.behavior.animation_id || turnRes.behavior.clip;
+                if (bClip) setCurrentAnimation(bClip);
+                if (turnRes.behavior.posture === "seated" || turnRes.behavior.posture === "standing") {
+                  setPosture(turnRes.behavior.posture);
+                }
+              }
+              if (turnRes.viseme_trajectory) {
+                setActiveTrajectory(turnRes.viseme_trajectory);
+              }
+              setSakiState("SPEAKING");
+              setSakiActivity(`Saki speaking (${turnRes.voice_used || "af_heart"})...`);
             }
           );
         } else {
+          if (turnRes.behavior) {
+            setBehaviorCommand(turnRes.behavior);
+            const bClip = turnRes.behavior.animation_id || turnRes.behavior.clip;
+            if (bClip) setCurrentAnimation(bClip);
+            if (turnRes.behavior.posture === "seated" || turnRes.behavior.posture === "standing") {
+              setPosture(turnRes.behavior.posture);
+            }
+          }
+          setActiveTrajectory(null);
           setSakiState("IDLE");
-          setSakiActivity("Voice turn complete.");
+          setSakiActivity(transcript ? "Voice turn complete." : "No speech detected — ready.");
+          if (transcript) {
+            refreshSystemData();
+          }
+          if (isVoiceActiveRef.current) {
+            setTimeout(() => {
+              if (isVoiceActiveRef.current && activeTurnIdRef.current === turnId) {
+                syncAvatarPhase("LISTENING", "granted");
+                setListenTrigger((c) => c + 1);
+              } else {
+                syncAvatarPhase("IDLE", "granted");
+              }
+            }, 350);
+          } else {
+            syncAvatarPhase("IDLE", "granted");
+          }
         }
 
         refreshSystemData();
@@ -363,6 +742,14 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
         ]);
         setSakiState("IDLE");
         setSakiActivity("Ready.");
+        syncAvatarPhase("IDLE");
+        if (isVoiceActiveRef.current) {
+          setTimeout(() => {
+            if (isVoiceActiveRef.current) {
+              setListenTrigger((c) => c + 1);
+            }
+          }, 450);
+        }
       }
     } catch (err: unknown) {
       if ((err as Error)?.name !== "AbortError") {
@@ -370,22 +757,40 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
           ...prev,
           { role: "assistant", content: "⚠️ Error processing voice turn through local Saki brain." }
         ]);
+        setSakiState("ERROR");
+        setSakiActivity("Voice turn error.");
+        if (isVoiceActiveRef.current) {
+          setTimeout(() => {
+            if (isVoiceActiveRef.current) {
+              setSakiState("IDLE");
+              setListenTrigger((c) => c + 1);
+            }
+          }, 900);
+        }
+      } else {
+        setSakiState("IDLE");
       }
-      setSakiState("ERROR");
-      setSakiActivity("Voice turn error.");
     } finally {
       setIsTyping(false);
       abortControllerRef.current = null;
     }
-  }, [activeConvId, appSettings.tts_voice, appSettings.voice_speed, refreshSystemData]);
+  }, [activeConvId, appSettings.tts_voice, appSettings.voice_speed, refreshSystemData, syncAvatarPhase]);
 
-  const sendMessage = useCallback(async (text: string, attachments: ChatAttachment[] = [], languageMode: string = "AUTO") => {
-    if (!text.trim() && attachments.length === 0) return;
+  const sendMessage = useCallback(async (text: string, attachments: ChatAttachment[] = [], explicitLanguageMode?: string) => {
+    const trimmedInput = text;
+    if (!trimmedInput.trim() && attachments.length === 0) return;
+    if (isTypingRef.current) return;
 
-    setLastTranscript(text);
-    const userTurn: Message = { role: "user", content: text, attachments };
-    setMessages((prev) => [...prev, userTurn]);
+    hasUserInteractedRef.current = true;
+    const effectiveLanguageMode = explicitLanguageMode || languageModeRef.current;
+    const turnId = `cturn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const assistantMsgId = `amsg_${turnId}`;
+    activeTurnIdRef.current = turnId;
+    setLastTranscript(trimmedInput);
+    const userTurn: Message = { id: `umsg_${turnId}`, role: "user", content: trimmedInput, attachments };
+    setMessages((prev) => [...prev, userTurn, { id: assistantMsgId, role: "assistant", content: "" }]);
     setIsTyping(true);
+    isTypingRef.current = true;
 
     const hasImages = attachments.some(a => a.type?.startsWith("image/") || a.name?.match(/\.(png|jpg|jpeg|webp)$/i));
     setSakiState(hasImages ? "VISION" : "PROCESSING");
@@ -394,77 +799,149 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    setMessages((prev) => [...prev, { role: "assistant", content: "" }]);
-
     const t0 = typeof performance !== "undefined" ? performance.now() : 0;
     let accumulatedText = "";
+    const turnLangState: { tag: string | null } = { tag: null };
+    let turnTtsMs = 0;
 
     try {
       await streamChat(
-        text,
+        trimmedInput,
         attachments,
         (token) => {
+          if (activeTurnIdRef.current !== turnId || controller.signal.aborted) return;
           accumulatedText += token;
-          setMessages((prev) => {
-            const updated = [...prev];
-            const lastIdx = updated.length - 1;
-            if (lastIdx >= 0 && updated[lastIdx].role === "assistant") {
-              updated[lastIdx] = {
-                ...updated[lastIdx],
-                content: updated[lastIdx].content + token
-              };
-            }
-            return updated;
-          });
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === assistantMsgId
+                ? { ...msg, content: msg.content + token }
+                : msg
+            )
+          );
         },
         controller.signal,
         activeConvId,
         (event: SakiEvent) => {
-          if (event.state) setSakiState(event.state);
+          if (activeTurnIdRef.current !== turnId || controller.signal.aborted) return;
+          if (event.state) {
+            if (event.state === "SPEAKING" && !SakiVoicePlayer.getInstance().getIsPlaying()) {
+              setSakiState("THINKING");
+            } else {
+              setSakiState(event.state);
+            }
+          }
           if (event.activity) setSakiActivity(event.activity);
-          if (event.detected_language) setDetectedLanguage(event.detected_language);
-          if (event.selected_model) {
+          if (event.detected_language) {
+            setDetectedLanguage(event.detected_language);
+            turnLangState.tag = event.detected_language.toUpperCase();
+          }
+          if (event.selected_model || event.detected_emotion || event.detected_language) {
             setDiagnostics((prev) => ({
               stage: event.state || "STREAMING",
               model: event.selected_model || prev?.model,
-              mode: event.task || prev?.mode
+              mode: turnLangState.tag || event.mode || event.task || prev?.mode,
+              task: event.task || prev?.task,
+              emotion: event.detected_emotion || prev?.emotion,
+              switched: event.should_switch_model ?? prev?.switched,
+              sttMs: undefined,
+              ttsMs: undefined,
             }));
           }
         },
-        languageMode
+        effectiveLanguageMode,
+        (finalText) => {
+          if (activeTurnIdRef.current !== turnId || controller.signal.aborted) return;
+          if (finalText.trim()) {
+            accumulatedText = finalText;
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === assistantMsgId
+                  ? { ...msg, content: finalText }
+                  : msg
+              )
+            );
+          }
+        },
+        turnId,
+        (challenge) => {
+          if (activeTurnIdRef.current !== turnId || controller.signal.aborted) return;
+          setPendingConsent(challenge);
+        }
       );
+
+      if (activeTurnIdRef.current !== turnId || controller.signal.aborted) {
+        return;
+      }
 
       const elapsed = typeof performance !== "undefined" ? Math.round(performance.now() - t0) : 0;
       setDiagnostics((prev) => ({
         stage: "COMPLETE",
         llmMs: elapsed,
+        ttsMs: turnTtsMs,
         totalMs: elapsed,
         model: prev?.model || brainStatus?.model || "phi3:latest",
         task: prev?.task || "chat",
-        mode: prev?.mode || "casual"
+        mode: turnLangState.tag || prev?.mode || "EN",
+        emotion: prev?.emotion,
+        switched: prev?.switched,
       }));
 
       if (accumulatedText.trim()) {
         setLastResponse(accumulatedText.trim());
       }
 
-      // If voice mode is active or user requested speech, speak the response
-      if (isVoiceActive && accumulatedText.trim()) {
+      let speechPlaybackStarted = false;
+
+      // Speak response with 60 FPS viseme trajectory in Avatar mode, Voice mode, or when Continuous Voice is enabled
+      if ((isVoiceActiveRef.current || activeViewRef.current === "avatar" || activeViewRef.current === "voice") && accumulatedText.trim()) {
         try {
-          const speechBlob = await fetchSpeechAudio(
+          const ttsT0 = typeof performance !== "undefined" ? performance.now() : 0;
+          const speechRes = await synthesizeSpeechWithVisemes(
             accumulatedText,
             appSettings.tts_voice || "af_heart",
             appSettings.voice_speed || 1.0,
-            controller.signal
+            activeConvId,
+            controller.signal,
+            turnLangState.tag ? turnLangState.tag.toLowerCase() : languageModeToSpeechLang(effectiveLanguageMode)
           );
-          if (speechBlob) {
-            setSakiState("SPEAKING");
-            setSakiActivity(`Saki speaking (${appSettings.tts_voice || "af_heart"})...`);
-            await SakiVoicePlayer.getInstance().playSpeech(
-              speechBlob,
+          turnTtsMs = typeof performance !== "undefined" ? Math.round(performance.now() - ttsT0) : 0;
+          if (turnTtsMs > 0) {
+            setDiagnostics((prev) => (prev ? { ...prev, ttsMs: turnTtsMs } : prev));
+          }
+          if (speechRes?.audioBase64) {
+            const finishTextSpeech = () => {
+              setActiveTrajectory(null);
+              setSakiState("IDLE");
+              setSakiActivity("Turn complete. Ready for next query.");
+              refreshSystemData();
+              if (isVoiceActiveRef.current) {
+                setTimeout(() => {
+                  if (isVoiceActiveRef.current) {
+                    syncAvatarPhase("LISTENING", "granted");
+                    setListenTrigger((c) => c + 1);
+                  } else {
+                    syncAvatarPhase("IDLE");
+                  }
+                }, 500);
+              } else {
+                syncAvatarPhase("IDLE");
+              }
+            };
+
+            speechPlaybackStarted = await SakiVoicePlayer.getInstance().playSpeech(
+              speechRes.audioBase64,
+              finishTextSpeech,
+              finishTextSpeech,
               () => {
-                setSakiState("IDLE");
-                setSakiActivity("Turn complete.");
+                if (controller.signal.aborted) {
+                  SakiVoicePlayer.getInstance().stopPlayback(false);
+                  return;
+                }
+                if (speechRes.visemeTrajectory) {
+                  setActiveTrajectory(speechRes.visemeTrajectory);
+                }
+                setSakiState("SPEAKING");
+                setSakiActivity(`Saki speaking (${appSettings.tts_voice || "af_heart"})...`);
               }
             );
           }
@@ -474,22 +951,34 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
       }
 
       setIsTyping(false);
-      setSakiState("IDLE");
-      setSakiActivity("Turn complete. Ready for next query.");
-      refreshSystemData();
+      isTypingRef.current = false;
+      if (!speechPlaybackStarted) {
+        setActiveTrajectory(null);
+        setSakiState("IDLE");
+        setSakiActivity("Turn complete. Ready for next query.");
+        syncAvatarPhase("IDLE");
+        refreshSystemData();
+      }
     } catch (err: unknown) {
       if ((err as Error)?.name !== "AbortError") {
-        setMessages((prev) => [
-          ...prev.slice(0, -1),
-          { role: "assistant", content: "Connection error communicating with local Saki service." }
-        ]);
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === assistantMsgId
+              ? { ...msg, content: "Connection error communicating with local Saki service." }
+              : msg
+          )
+        );
+        setSakiState("ERROR");
+      } else {
+        setSakiState("IDLE");
       }
       setIsTyping(false);
-      setSakiState("ERROR");
+      isTypingRef.current = false;
     } finally {
+      isTypingRef.current = false;
       abortControllerRef.current = null;
     }
-  }, [activeConvId, appSettings.tts_voice, appSettings.voice_speed, isVoiceActive, brainStatus?.model, refreshSystemData]);
+  }, [activeConvId, appSettings.tts_voice, appSettings.voice_speed, brainStatus?.model, refreshSystemData, syncAvatarPhase]);
 
   const handleRetry = () => {
     const lastUserMsg = [...messages].reverse().find((m) => m.role === "user");
@@ -500,20 +989,55 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
 
   return (
     <div 
-      className={`flex h-screen w-screen overflow-hidden font-sans relative select-none transition-colors duration-700 ${
+      className={`flex h-screen w-screen overflow-hidden font-sans relative select-none ${
         isNight ? "text-slate-100" : "text-slate-900"
       }`}
       data-theme={appSettings.theme}
       suppressHydrationWarning
     >
       {/* ========================================================================= */}
-      {/* PRIMARY VIEW 1: SAKI CORE PAGE (Dedicated Pure Black Experience)          */}
+      {/* PRIMARY VIEW: IMMERSIVE 3D AVATAR EXPERIENCE (Dedicated Virtual Human)    */}
       {/* ========================================================================= */}
-      {activeView === "core" ? (
+      {activeView === "avatar" ? (
+        <AvatarExperiencePage
+          sakiState={sakiState}
+          sakiActivity={sakiActivity}
+          posture={posture}
+          listenTrigger={listenTrigger}
+          isVoiceActive={isVoiceActive}
+          onToggleVoice={handleToggleVoice}
+          onVoiceTurn={sendVoiceTurn}
+          onSendMessage={(text, lang) => sendMessage(text, [], lang || languageMode)}
+          onRoomInteract={handleRoomInteract}
+          onInterrupt={handleStop}
+          onSwitchToChat={() => switchView("chat")}
+          onSwitchToVoice={() => switchView("voice")}
+          languageMode={languageMode}
+          onChangeLanguageMode={setLanguageMode}
+          lastTranscript={lastTranscript}
+          lastResponse={lastResponse}
+          messages={messages}
+          activeTrajectory={activeTrajectory}
+          audioEnergy={audioEnergy}
+          currentAudioTime={currentAudioTime}
+          currentAnimation={currentAnimation}
+          behaviorCommand={behaviorCommand}
+          proactiveEnabled={proactiveEnabled}
+          onToggleProactive={toggleProactiveBehavior}
+          wsConnected={wsConnected}
+          onPhaseSync={syncAvatarPhase}
+          appSettings={appSettings}
+          onUpdateSettings={handleUpdateSettings}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+        />
+      ) : activeView === "core" || activeView === "voice" ? (
         <SakiCorePage
           sakiState={sakiState}
           sakiActivity={sakiActivity}
           detectedLanguage={detectedLanguage}
+          languageMode={languageMode}
+          onChangeLanguageMode={setLanguageMode}
+          listenTrigger={listenTrigger}
           appSettings={appSettings}
           brainStatus={brainStatus}
           activeProject={userMemory?.awareness?.current_project}
@@ -523,8 +1047,10 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
           isVoiceActive={isVoiceActive}
           onToggleVoice={handleToggleVoice}
           onVoiceTurn={sendVoiceTurn}
+          onPhaseSync={syncAvatarPhase}
           onInterrupt={handleStop}
-          onSwitchToChat={() => setActiveView("chat")}
+          onSwitchToChat={() => switchView("chat")}
+          onSwitchToAvatar={() => switchView("avatar")}
           onOpenBrain={() => setIsBrainOpen(true)}
           onOpenSettings={() => setIsSettingsOpen(true)}
           onOpenMemory={() => setIsMemoryOpen(true)}
@@ -561,7 +1087,7 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
               activeProject={userMemory?.awareness?.current_project}
               theme={appSettings.theme}
               activeView={activeView}
-              onSelectView={setActiveView}
+              onSelectView={switchView}
             />
 
             {/* Zone 2: Central Everyday Conversation Stage (No Core in Background) */}
@@ -584,22 +1110,132 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
                 isVoiceActive={isVoiceActive}
                 onToggleVoice={handleToggleVoice}
                 activeView={activeView}
-                onSelectView={setActiveView}
+                onSelectView={switchView}
               />
 
-              {/* Conversation Stream */}
-              <main className="flex-1 overflow-y-auto px-4 py-6 md:px-8 space-y-3.5 z-1 pb-36 scroll-smooth">
+              {/* Wake-Word Alert Badge */}
+              {wakeWordAlert && (
+                <div className="absolute top-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 rounded-full bg-cyan-950/90 border border-cyan-400 text-cyan-200 text-xs font-mono shadow-[0_0_20px_rgba(34,211,238,0.4)] animate-in fade-in zoom-in-95 duration-200">
+                  <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" />
+                  <span className="font-bold">{wakeWordAlert}</span>
+                </div>
+              )}
+
+              {/* Main Workspace Stage: Conversation + 3D Avatar Companion */}
+              <div className="flex-1 flex flex-col lg:flex-row h-full overflow-hidden relative">
+                {/* Conversation Stream */}
+                <main className="flex-1 overflow-y-auto px-4 py-6 md:px-8 space-y-3.5 z-1 pb-36 scroll-smooth">
                 <div className="max-w-3xl w-full mx-auto space-y-3">
                   {messages.map((m, i) => (
                     <MessageBubble 
-                      key={i} 
+                      key={m.id || i} 
                       role={m.role} 
                       text={m.content} 
                       attachments={m.attachments} 
+                      groundingSources={m.groundingSources}
+                      retrievedAt={m.retrievedAt}
                       theme={appSettings.theme}
                       onRetry={i === messages.length - 1 && m.role === "assistant" ? handleRetry : undefined}
                     />
                   ))}
+
+                  {pendingConsent && (
+                    <div className={`p-4 rounded-2xl border backdrop-blur-md space-y-2.5 animate-slide-up ${
+                      isNight
+                        ? "bg-slate-950/90 border-amber-400/50 text-slate-100 shadow-[0_0_24px_rgba(251,191,36,0.18)]"
+                        : "bg-white/95 border-amber-400 text-slate-900 shadow-lg"
+                    }`}>
+                      <div className="flex items-center justify-between text-[11px] font-mono">
+                        <span className="font-bold text-amber-400">EXTERNAL CLOUD PERMISSION REQUIRED (DEFAULT: DENIED)</span>
+                        <span className="opacity-75">{pendingConsent.provider.toUpperCase()} · {pendingConsent.tools.join(", ")}</span>
+                      </div>
+                      <p className="text-xs opacity-90">{pendingConsent.reason_local_insufficient}</p>
+                      <div className={`p-2 rounded-lg text-[11px] font-mono border ${isNight ? "bg-slate-900/90 border-slate-700" : "bg-slate-50 border-slate-200"}`}>
+                        <div><strong>Sanitized payload to transmit:</strong> {pendingConsent.transmitted_payload}</div>
+                        <div className="opacity-70 mt-1"><strong>Excluded:</strong> {pendingConsent.excluded_data.join(", ")}</div>
+                      </div>
+                      {pendingConsent.location_permission_required && (
+                        <input
+                          type="text"
+                          value={consentLocationInput}
+                          onChange={(e) => setConsentLocationInput(e.target.value)}
+                          placeholder="Optional city or area (e.g., Bengaluru) — coordinates are never sent by default"
+                          className={`w-full px-3 py-1.5 rounded-lg border text-xs ${
+                            isNight ? "bg-slate-900 border-slate-700 text-slate-100" : "bg-white border-slate-300 text-slate-900"
+                          }`}
+                        />
+                      )}
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          disabled={isResolvingConsent}
+                          onClick={async () => {
+                            const challenge = pendingConsent;
+                            if (!challenge) return;
+                            setIsResolvingConsent(true);
+                            const dec = await submitCloudConsentDecision({
+                              consent_id: challenge.consent_id,
+                              action: "approve",
+                              conversation_id: activeConvId,
+                              approved_location: consentLocationInput.trim() || undefined,
+                              share_location: Boolean(consentLocationInput.trim()),
+                              enable_tts: activeViewRef.current !== "chat",
+                              voice: appSettings.tts_voice || "af_heart",
+                              speed: appSettings.voice_speed || 1.0,
+                            });
+                            setPendingConsent(null);
+                            setConsentLocationInput("");
+                            setIsResolvingConsent(false);
+                            if (dec?.response) {
+                              setMessages((prev) => [
+                                ...prev,
+                                {
+                                  id: `consent_ok_${Date.now()}`,
+                                  role: "assistant",
+                                  content: dec.response,
+                                  groundingSources: dec.grounding_sources || [],
+                                  retrievedAt: dec.retrieved_at || null,
+                                },
+                              ]);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition disabled:opacity-50"
+                        >
+                          {isResolvingConsent ? "Querying Gemini..." : "Approve & Search Cloud"}
+                        </button>
+                        <button
+                          disabled={isResolvingConsent}
+                          onClick={async () => {
+                            const challenge = pendingConsent;
+                            if (!challenge) return;
+                            setIsResolvingConsent(true);
+                            const dec = await submitCloudConsentDecision({
+                              consent_id: challenge.consent_id,
+                              action: "decline",
+                              conversation_id: activeConvId,
+                            });
+                            setPendingConsent(null);
+                            setConsentLocationInput("");
+                            setIsResolvingConsent(false);
+                            if (dec?.response) {
+                              setMessages((prev) => [
+                                ...prev,
+                                {
+                                  id: `consent_no_${Date.now()}`,
+                                  role: "assistant",
+                                  content: dec.response,
+                                },
+                              ]);
+                            }
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition disabled:opacity-50 ${
+                            isNight ? "border-slate-600 text-slate-300 hover:bg-slate-800" : "border-slate-300 text-slate-700 hover:bg-slate-100"
+                          }`}
+                        >
+                          Decline — Stay Local
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Empty Chat Starter Chips */}
                   {messages.length <= 1 && (
@@ -661,6 +1297,9 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
                 </div>
               </main>
 
+
+            </div>
+
               {/* Bottom Floating Command Dock */}
               <footer className={`absolute bottom-0 left-0 right-0 p-4 z-10 pointer-events-auto bg-gradient-to-t ${
                 isNight 
@@ -679,6 +1318,16 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
                         <span className="text-cyan-400 font-bold">⚡ SAKI BRAIN:</span>
                         <span className="font-semibold text-slate-100">{diagnostics.model || "phi3:latest"}</span>
                         {diagnostics.mode && <span className="opacity-70">({diagnostics.mode})</span>}
+                        {diagnostics.emotion && diagnostics.emotion !== "neutral" && (
+                          <span className="px-1.5 py-0.5 rounded bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/30">
+                            mood: {diagnostics.emotion}
+                          </span>
+                        )}
+                        {diagnostics.switched && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                            ⇄ switched
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-3 text-xs opacity-90">
                         {diagnostics.sttMs !== undefined && <span>STT: <b className="text-emerald-400">{diagnostics.sttMs.toFixed(0)}ms</b></span>}
@@ -696,6 +1345,10 @@ export default function ChatWindow({ initialView = "chat" }: { initialView?: "ch
                     isGenerating={isTyping} 
                     isVoiceActive={isVoiceActive}
                     theme={appSettings.theme}
+                    selectedMicDeviceId={appSettings.selected_mic_device_id}
+                    vadThreshold={appSettings.vad_threshold}
+                    languageMode={languageMode}
+                    onChangeLanguageMode={setLanguageMode}
                   />
                 </div>
               </footer>

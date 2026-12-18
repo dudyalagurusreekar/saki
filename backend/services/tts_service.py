@@ -513,11 +513,14 @@ class PiperTTSProvider(BaseTTSProvider):
         cpu_before = psutil.cpu_percent(interval=None) if psutil else 0.0
 
         cmd = [self.piper_exe, "-m", self.voice_onnx, "-f", "-"]
+        from backend.core.process_supervisor import hidden_subprocess_kwargs
+
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE
+            stderr=subprocess.PIPE,
+            **hidden_subprocess_kwargs(),
         )
 
         try:
@@ -570,23 +573,277 @@ class PiperTTSProvider(BaseTTSProvider):
         pass
 
 
-class IndicTTSProvider(BaseTTSProvider):
+_TE_CONSONANTS = {
+    "క": "ka", "ఖ": "kha", "గ": "ga", "ఘ": "gha", "ఙ": "nga",
+    "చ": "cha", "ఛ": "chha", "జ": "ja", "ఝ": "jha", "ఞ": "nya",
+    "ట": "ta", "ఠ": "tha", "డ": "da", "ఢ": "dha", "ణ": "na",
+    "త": "tha", "థ": "thha", "ద": "da", "ధ": "dha", "న": "na",
+    "ప": "pa", "ఫ": "pha", "బ": "ba", "భ": "bha", "మ": "ma",
+    "య": "ya", "ర": "ra", "ఱ": "ra", "ల": "la", "ళ": "la",
+    "వ": "va", "శ": "sha", "ష": "sha", "స": "sa", "హ": "ha",
+}
+_TE_VOWELS = {
+    "అ": "a", "ఆ": "aa", "ఇ": "i", "ఈ": "ee", "ఉ": "u", "ఊ": "oo",
+    "ఋ": "ru", "ఎ": "e", "ఏ": "ae", "ఐ": "ai", "ఒ": "o", "ఓ": "oh", "ఔ": "au",
+}
+_TE_MATRAS = {
+    "ా": "aa", "ి": "i", "ీ": "ee", "ు": "u", "ూ": "oo",
+    "ృ": "ru", "ె": "e", "ే": "ae", "ై": "ai", "ొ": "o", "ో": "oh", "ౌ": "au",
+}
+_KN_CONSONANTS = {
+    "ಕ": "ka", "ಖ": "kha", "ಗ": "ga", "ಘ": "gha", "ಙ": "nga",
+    "ಚ": "cha", "ಛ": "chha", "ಜ": "ja", "ಝ": "jha", "ಞ": "nya",
+    "ಟ": "ta", "ಠ": "tha", "ಡ": "da", "ಢ": "dha", "ಣ": "na",
+    "ತ": "tha", "ಥ": "thha", "ದ": "da", "ಧ": "dha", "ನ": "na",
+    "ಪ": "pa", "ಫ": "pha", "ಬ": "ba", "ಭ": "bha", "ಮ": "ma",
+    "ಯ": "ya", "ರ": "ra", "ಱ": "ra", "ಲ": "la", "ಳ": "la",
+    "ವ": "va", "ಶ": "sha", "ಷ": "sha", "ಸ": "sa", "ಹ": "ha",
+}
+_KN_VOWELS = {
+    "ಅ": "a", "ಆ": "aa", "ಇ": "i", "ಈ": "ee", "ಉ": "u", "ಊ": "oo",
+    "ಋ": "ru", "ಎ": "e", "ಏ": "ae", "ಐ": "ai", "ಒ": "o", "ಓ": "oh", "ಔ": "au",
+}
+_KN_MATRAS = {
+    "ಾ": "aa", "ಿ": "i", "ೀ": "ee", "ು": "u", "ೂ": "oo",
+    "ೃ": "ru", "ೆ": "e", "ೇ": "ae", "ೈ": "ai", "ೊ": "o", "ೋ": "oh", "ೌ": "au",
+}
+_INDIC_VIRAMA = {"్", "್"}
+_INDIC_ANUSVARA = {"ಂ", "ం"}
+_INDIC_VISARGA = {"ః", "ಃ"}
+
+
+def indic_to_phonetic_latin(text: str) -> str:
     """
-    Dedicated local Indic TTS Provider for Telugu (te) and Kannada (kn) (Sprint 18).
-    Provides native female voice profiles:
-    - te_saki: Warm, natural, companionable Telugu voice
-    - kn_saki: Articulate, calm, companionable Kannada voice
-    Supports code-switched English technical terms and loanwords seamlessly.
+    Deterministic Unicode Telugu/Kannada -> pronounceable Latin phonetics converter.
+    Preserves English words, digits, and punctuation so code-mixed sentences sound natural
+    through local Kokoro TTS without requiring external network voices.
     """
-    INDIC_FEMALE_VOICES = ["te_saki", "kn_saki"]
-    VOICE_PROFILES = {
-        "te_saki": {"language": "te", "tone": "Warm, natural, expressive Telugu female companion", "sample_rate": 24000},
-        "kn_saki": {"language": "kn", "tone": "Clear, articulate, calm Kannada female companion", "sample_rate": 24000}
+    if not text:
+        return ""
+    out: List[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        cons_base = _TE_CONSONANTS.get(ch) or _KN_CONSONANTS.get(ch)
+        if cons_base:
+            stem = cons_base[:-1] if cons_base.endswith("a") else cons_base
+            if nxt in _INDIC_VIRAMA:
+                out.append(stem)
+                i += 2
+                continue
+            matra = _TE_MATRAS.get(nxt) or _KN_MATRAS.get(nxt)
+            if matra:
+                out.append(stem + matra)
+                i += 2
+                continue
+            out.append(cons_base)
+            i += 1
+            continue
+        vowel = _TE_VOWELS.get(ch) or _KN_VOWELS.get(ch)
+        if vowel:
+            out.append(vowel)
+            i += 1
+            continue
+        if ch in _INDIC_ANUSVARA:
+            out.append("m")
+            i += 1
+            continue
+        if ch in _INDIC_VISARGA:
+            out.append("ha")
+            i += 1
+            continue
+        if ch in _INDIC_VIRAMA:
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    phonetic = "".join(out)
+    phonetic = re.sub(r"\s+", " ", phonetic).strip()
+    return phonetic
+
+
+class IndicParlerTTSProvider(BaseTTSProvider):
+    """
+    Optional AI4Bharat Indic Parler-TTS adapter (Apache 2.0, HuggingFace gated repo).
+
+    Supports Telugu ('Lalitha'), Kannada ('Anu'), and English ('Mary') via cached
+    local checkpoints when `transformers` + `parler_tts` and accepted gated weights
+    are present locally (`local_files_only=True` respected). Gracefully reports
+    unavailable without throwing when weights/auth are not present offline.
+    """
+
+    REPO_ID = "ai4bharat/indic-parler-tts"
+    DEFAULT_SPEAKER_PROMPTS = {
+        "te": "Lalitha speaks with a warm, clear, natural female Telugu voice in a quiet room.",
+        "kn": "Anu speaks with a clear, natural, calm female Kannada voice in a quiet room.",
+        "en": "Mary speaks with a warm, articulate, expressive female English voice in a quiet room.",
     }
 
-    def __init__(self):
+    def __init__(self, device: Optional[str] = None):
+        self._lock = threading.RLock()
+        self._is_initialized = False
+        self._model = None
+        self._tokenizer = None
+        self._desc_tokenizer = None
+        self._sample_rate = 44100
+        self._device = device
+        self._init_error: Optional[str] = None
+
+    def _has_dependencies_and_cache(self) -> bool:
+        import importlib.util
+        if importlib.util.find_spec("parler_tts") is None or importlib.util.find_spec("transformers") is None:
+            self._init_error = "parler_tts or transformers package not installed."
+            return False
+        hub_cache = os.path.join(
+            os.path.expanduser("~"), ".cache", "huggingface", "hub", "models--ai4bharat--indic-parler-tts"
+        )
+        if not os.path.isdir(hub_cache):
+            self._init_error = "ai4bharat/indic-parler-tts weights not cached locally (requires HF auth token)."
+            return False
+        return True
+
+    def initialize(self) -> bool:
+        with self._lock:
+            if self._is_initialized and self._model is not None:
+                return True
+            if not self._has_dependencies_and_cache():
+                return False
+            try:
+                import torch
+                from parler_tts import ParlerTTSForConditionalGeneration
+                from transformers import AutoTokenizer
+
+                dev = self._device or ("cuda:0" if torch.cuda.is_available() else "cpu")
+                self._device = dev
+                self._model = ParlerTTSForConditionalGeneration.from_pretrained(
+                    self.REPO_ID, local_files_only=True
+                ).to(dev)
+                self._tokenizer = AutoTokenizer.from_pretrained(self.REPO_ID, local_files_only=True)
+                desc_name = getattr(self._model.config.text_encoder, "_name_or_path", self.REPO_ID)
+                self._desc_tokenizer = AutoTokenizer.from_pretrained(desc_name, local_files_only=True)
+                self._sample_rate = int(getattr(self._model.config.audio_encoder, "sampling_rate", 44100))
+                self._is_initialized = True
+                self._init_error = None
+                return True
+            except Exception as exc:
+                self._init_error = str(exc)
+                self._is_initialized = False
+                return False
+
+    def is_available(self) -> bool:
+        if self._is_initialized and self._model is not None:
+            return True
+        return self._has_dependencies_and_cache()
+
+    def get_voices(self) -> List[str]:
+        return ["Lalitha", "Anu", "Mary"]
+
+    def get_status(self) -> Dict[str, Any]:
+        return {
+            "provider": "indic_parler_tts",
+            "repo_id": self.REPO_ID,
+            "available": self.is_available(),
+            "initialized": self._is_initialized,
+            "device": self._device or "uninitialized",
+            "sample_rate": self._sample_rate,
+            "speakers": {"te": "Lalitha", "kn": "Anu", "en": "Mary"},
+            "init_error": self._init_error,
+        }
+
+    def synthesize(
+        self,
+        text: str,
+        voice: str = "Lalitha",
+        speed: float = 1.0,
+        cancel_token: Optional[threading.Event] = None,
+    ) -> TTSAudioResult:
+        if cancel_token and cancel_token.is_set():
+            raise RuntimeError("TTS generation was cancelled by caller before inception.")
+        if not self.initialize():
+            raise RuntimeError(self._init_error or "IndicParlerTTSProvider is unavailable.")
+
+        import torch
+
+        t_start = time.time()
+        clean_text = normalize_text_for_speech(text)
+        lang = "te" if any("\u0C00" <= ch <= "\u0C7F" for ch in clean_text) else ("kn" if any("\u0C80" <= ch <= "\u0CFF" for ch in clean_text) else "en")
+        desc = self.DEFAULT_SPEAKER_PROMPTS.get(lang, self.DEFAULT_SPEAKER_PROMPTS["en"])
+
+        with self._lock:
+            desc_ids = self._desc_tokenizer(desc, return_tensors="pt").to(self._device)
+            prompt_ids = self._tokenizer(clean_text, return_tensors="pt").to(self._device)
+            with torch.no_grad():
+                generation = self._model.generate(
+                    input_ids=desc_ids.input_ids,
+                    attention_mask=desc_ids.attention_mask,
+                    prompt_input_ids=prompt_ids.input_ids,
+                    prompt_attention_mask=prompt_ids.attention_mask,
+                )
+            audio_arr = generation.cpu().numpy().squeeze().astype(np.float32)
+
+        if cancel_token and cancel_token.is_set():
+            raise RuntimeError("TTS generation was cancelled during synthesis.")
+
+        buf = io.BytesIO()
+        sf.write(buf, np.clip(audio_arr, -0.99, 0.99), self._sample_rate, format="WAV", subtype="PCM_16")
+        raw_wav = buf.getvalue()
+        dur_sec = len(audio_arr) / float(self._sample_rate) if self._sample_rate else 1.0
+        lat_ms = (time.time() - t_start) * 1000.0
+        return TTSAudioResult(
+            audio_bytes=raw_wav,
+            sample_rate=self._sample_rate,
+            duration_seconds=dur_sec,
+            latency_ms=lat_ms,
+            first_chunk_latency_ms=lat_ms,
+            rtf=(lat_ms / 1000.0) / max(0.01, dur_sec),
+            provider="indic_parler_tts",
+            voice=voice,
+            device=str(self._device),
+            character_count=len(clean_text),
+            word_count=len(clean_text.split()),
+        )
+
+    def cleanup(self):
+        with self._lock:
+            self._model = None
+            self._tokenizer = None
+            self._desc_tokenizer = None
+            self._is_initialized = False
+
+
+class IndicTTSProvider(BaseTTSProvider):
+    """
+    Dedicated local Indic TTS Provider for Telugu (te) and Kannada (kn).
+
+    Priority hierarchy (100% offline, zero external HTTP):
+      1. IndicParlerTTSProvider when gated local weights & packages are installed.
+      2. Native MIT Piper VITS ONNX models in `models/piper/` (`te_IN-maya-medium`,
+         `te_IN-padmavathi-medium`, `kn_IN-google-medium` female `sid=1 knf_00254`)
+         driven by in-memory `onnxruntime` + `espeakng-loader`.
+      3. Kokoro phonetic fallback / harmonic synthesis in minimal test environments.
+    """
+    INDIC_FEMALE_VOICES = ["te_saki", "kn_saki", "te_IN-maya-medium", "te_IN-padmavathi-medium", "kn_IN-google-medium"]
+    VOICE_PROFILES = {
+        "te_saki": {"language": "te", "model": "te_IN-maya-medium", "speaker_id": None, "tone": "Warm, natural, expressive Telugu female companion", "sample_rate": 22050},
+        "kn_saki": {"language": "kn", "model": "kn_IN-google-medium", "speaker_id": 1, "tone": "Clear, articulate, calm Kannada female companion (knf_00254)", "sample_rate": 22050},
+        "te_IN-maya-medium": {"language": "te", "model": "te_IN-maya-medium", "speaker_id": None, "tone": "MIT Piper Telugu female Maya", "sample_rate": 22050},
+        "te_IN-padmavathi-medium": {"language": "te", "model": "te_IN-padmavathi-medium", "speaker_id": None, "tone": "MIT Piper Telugu female Padmavathi", "sample_rate": 22050},
+        "kn_IN-google-medium": {"language": "kn", "model": "kn_IN-google-medium", "speaker_id": 1, "tone": "MIT Piper Kannada female knf_00254", "sample_rate": 22050},
+    }
+
+    def __init__(
+        self,
+        kokoro_provider: Optional[KokoroTTSProvider] = None,
+        indic_parler_provider: Optional[IndicParlerTTSProvider] = None,
+    ):
         self._is_initialized = True
         self._lock = threading.Lock()
+        self._kokoro_provider = kokoro_provider
+        self._indic_parler_provider = indic_parler_provider
+        self._onnx_sessions: Dict[str, Tuple[Any, Dict[str, Any]]] = {}
+        self._espeak_configured = False
 
     def initialize(self) -> bool:
         return True
@@ -594,13 +851,129 @@ class IndicTTSProvider(BaseTTSProvider):
     def is_available(self) -> bool:
         return True
 
+    def _ensure_espeak(self) -> bool:
+        if self._espeak_configured:
+            return True
+        try:
+            import espeakng_loader
+            from phonemizer.backend.espeak.wrapper import EspeakWrapper
+            EspeakWrapper.set_library(espeakng_loader.get_library_path())
+            EspeakWrapper.set_data_path(espeakng_loader.get_data_path())
+            self._espeak_configured = True
+            return True
+        except Exception:
+            return False
+
+    def _synthesize_piper_indic_onnx(
+        self,
+        text: str,
+        voice: str,
+        speed: float,
+        cancel_token: Optional[threading.Event] = None,
+    ) -> Optional[TTSAudioResult]:
+        if not SOUNDFILE_AVAILABLE or rt is None:
+            return None
+        profile = self.VOICE_PROFILES.get(voice)
+        if not profile:
+            lang_guess = "kn" if "kn" in voice.lower() else "te"
+            profile = self.VOICE_PROFILES["kn_saki" if lang_guess == "kn" else "te_saki"]
+
+        model_stem = profile["model"]
+        root_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        onnx_path = os.path.join(root_dir, "models", "piper", f"{model_stem}.onnx")
+        json_path = os.path.join(root_dir, "models", "piper", f"{model_stem}.onnx.json")
+        if not (os.path.isfile(onnx_path) and os.path.isfile(json_path)):
+            return None
+        if not self._ensure_espeak():
+            return None
+
+        import json
+        import unicodedata
+        from phonemizer import phonemize
+
+        t0 = time.time()
+        cpu_before = psutil.cpu_percent(interval=None) if psutil else 0.0
+        with self._lock:
+            if model_stem not in self._onnx_sessions:
+                with open(json_path, "r", encoding="utf-8") as mf:
+                    meta = json.load(mf)
+                sess = rt.InferenceSession(onnx_path, providers=["CPUExecutionProvider"])
+                self._onnx_sessions[model_stem] = (sess, meta)
+            sess, meta = self._onnx_sessions[model_stem]
+
+            espeak_voice = meta.get("espeak", {}).get("voice", profile["language"])
+            ipa = phonemize(
+                text,
+                language=espeak_voice,
+                backend="espeak",
+                strip=True,
+                preserve_punctuation=True,
+                with_stress=True,
+            )
+            pmap = meta.get("phoneme_id_map", {})
+            ids = list(pmap.get("^", [1]))
+            pad = pmap.get("_", [0])
+            for ch in unicodedata.normalize("NFD", ipa):
+                if ch in pmap:
+                    ids.extend(pmap[ch])
+                    ids.extend(pad)
+            ids.extend(pmap.get("$", [2]))
+
+            if cancel_token and cancel_token.is_set():
+                raise RuntimeError("TTS generation was cancelled during Indic phonemization.")
+
+            inf = meta.get("inference", {})
+            noise_scale = float(inf.get("noise_scale", 0.667))
+            length_scale = float(inf.get("length_scale", 1.0)) / max(0.5, speed)
+            noise_w = float(inf.get("noise_w", 0.8))
+            feeds: Dict[str, Any] = {
+                "input": np.array([ids], dtype=np.int64),
+                "input_lengths": np.array([len(ids)], dtype=np.int64),
+                "scales": np.array([noise_scale, length_scale, noise_w], dtype=np.float32),
+            }
+            if any(inp.name == "sid" for inp in sess.get_inputs()):
+                sid_val = profile.get("speaker_id") or 0
+                feeds["sid"] = np.array([int(sid_val)], dtype=np.int64)
+
+            audio = np.squeeze(sess.run(None, feeds)[0]).astype(np.float32)
+
+        sr = int(meta.get("audio", {}).get("sample_rate", 22050))
+        buf = io.BytesIO()
+        sf.write(buf, np.clip(audio, -0.99, 0.99), sr, format="WAV", subtype="PCM_16")
+        raw_wav = buf.getvalue()
+        dur_sec = len(audio) / float(sr) if sr else 1.0
+        t_end = time.time()
+        lat_ms = (t_end - t0) * 1000.0
+        cpu_after = psutil.cpu_percent(interval=None) if psutil else 0.0
+        mem_after = psutil.Process().memory_info().rss / (1024 * 1024) if psutil else 0.0
+        return TTSAudioResult(
+            audio_bytes=raw_wav,
+            sample_rate=sr,
+            duration_seconds=dur_sec,
+            latency_ms=lat_ms,
+            first_chunk_latency_ms=lat_ms * 0.45,
+            rtf=(lat_ms / 1000.0) / max(0.01, dur_sec),
+            provider="piper_indic_onnx",
+            voice=voice,
+            device="cpu",
+            character_count=len(text),
+            word_count=len(text.split()),
+            cpu_percent=(cpu_before + cpu_after) / 2.0,
+            memory_mb=mem_after,
+            created_at=t_end,
+        )
+
     def get_status(self) -> Dict[str, Any]:
+        root_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        native_onnx_ready = os.path.isfile(os.path.join(root_dir, "models", "piper", "te_IN-maya-medium.onnx"))
         return {
             "provider": "indic_tts",
             "available": True,
             "initialized": True,
+            "native_onnx_ready": native_onnx_ready,
+            "indic_parler_ready": bool(self._indic_parler_provider and self._indic_parler_provider.is_available()),
             "device": "cpu",
-            "sample_rate": 24000,
+            "sample_rate": 22050 if native_onnx_ready else 24000,
             "supported_female_voices": self.INDIC_FEMALE_VOICES,
             "recommended_voice": "te_saki",
             "voice_profiles": self.VOICE_PROFILES
@@ -622,6 +995,52 @@ class IndicTTSProvider(BaseTTSProvider):
         clean_text = normalize_text_for_speech(text)
         if not clean_text or not clean_text.strip():
             clean_text = "I have shared the response details for you."
+
+        # 1. Optional AI4Bharat Indic Parler-TTS (when cached & dependencies present locally)
+        if self._indic_parler_provider is not None and self._indic_parler_provider.is_available():
+            try:
+                return self._indic_parler_provider.synthesize(
+                    text=clean_text,
+                    voice=voice,
+                    speed=speed,
+                    cancel_token=cancel_token,
+                )
+            except Exception as e:
+                print(f"[IndicParler->PiperIndic fallback notice]: {e}")
+
+        # 2. Native MIT Piper VITS Indic ONNX neural synthesis (native Telugu & Kannada scripts)
+        try:
+            native_res = self._synthesize_piper_indic_onnx(
+                text=clean_text,
+                voice=voice,
+                speed=speed,
+                cancel_token=cancel_token,
+            )
+            if native_res is not None:
+                return native_res
+        except Exception as e:
+            if cancel_token and cancel_token.is_set():
+                raise
+            print(f"[PiperIndicONNX->Kokoro fallback warning]: {e}")
+
+        phonetic_text = indic_to_phonetic_latin(clean_text)
+        if not phonetic_text or not phonetic_text.strip():
+            phonetic_text = clean_text
+
+        # 3. Phonetic Kokoro fallback in environments without models/piper ONNX files
+        if self._kokoro_provider is not None and (self._kokoro_provider.is_available() or self._kokoro_provider.initialize()):
+            try:
+                kokoro_res = self._kokoro_provider.synthesize(
+                    text=phonetic_text,
+                    voice="af_heart",
+                    speed=max(0.85, min(1.3, speed * 0.94)),
+                    cancel_token=cancel_token,
+                )
+                kokoro_res.provider = "indic_kokoro"
+                kokoro_res.voice = voice
+                return kokoro_res
+            except Exception as e:
+                print(f"[IndicTTS->Kokoro fallback warning]: {e}")
 
         t_start = time.time()
         cpu_before = psutil.cpu_percent(interval=None) if psutil else 0.0
@@ -935,7 +1354,8 @@ class TTSServiceManager:
         from backend.core.config import settings
         self.kokoro = KokoroTTSProvider()
         self.piper = PiperTTSProvider()
-        self.indic = IndicTTSProvider()
+        self.indic_parler = IndicParlerTTSProvider()
+        self.indic = IndicTTSProvider(kokoro_provider=self.kokoro, indic_parler_provider=self.indic_parler)
         self.playback_manager = AudioPlaybackManager()
         self.primary_provider = "kokoro"
         self.default_voice = getattr(settings, "SAKI_TTS_VOICE_EN", "af_heart")
@@ -976,6 +1396,7 @@ class TTSServiceManager:
                 "interruption_latency_ms": round(self.playback_manager.last_interruption_latency_ms, 2),
                 "kokoro_status": self.kokoro.get_status(),
                 "indic_status": self.indic.get_status(),
+                "indic_parler_status": self.indic_parler.get_status(),
                 "piper_status": self.piper.get_status(),
                 "last_telemetry": self._last_telemetry.to_dict() if self._last_telemetry else None
             }
@@ -1029,19 +1450,39 @@ class TTSServiceManager:
             self._active_cancel_token = cancel_token
             self.current_lifecycle_state = TTSLifecycleState.TTS_GENERATING
 
-        # Select language-appropriate voice and provider
-        if language == "te":
-            target_voice = voice or getattr(settings, "SAKI_TTS_VOICE_TE", "te_saki")
+        # Auto-detect Telugu/Kannada script even when caller passes 'auto', 'en', or 'mixed'
+        resolved_lang = (language or "auto").lower().strip()
+        if resolved_lang in ("", "auto", "en", "mixed"):
+            if any("\u0C00" <= ch <= "\u0C7F" for ch in text):
+                resolved_lang = "te"
+            elif any("\u0C80" <= ch <= "\u0CFF" for ch in text):
+                resolved_lang = "kn"
+            else:
+                resolved_lang = "en"
+
+        # Select language-appropriate voice and provider (honor explicit Indic voice overrides when requested)
+        indic_profiles = getattr(self.indic, "VOICE_PROFILES", {})
+        if resolved_lang == "te":
+            target_voice = (
+                voice
+                if (voice and voice in indic_profiles and indic_profiles[voice].get("language") == "te")
+                else getattr(settings, "SAKI_TTS_VOICE_TE", "te_saki")
+            )
             provider = self.indic
             target_speed = speed or getattr(settings, "SAKI_TTS_SPEED_TE", 1.0)
-        elif language == "kn":
-            target_voice = voice or getattr(settings, "SAKI_TTS_VOICE_KN", "kn_saki")
+        elif resolved_lang == "kn":
+            target_voice = (
+                voice
+                if (voice and voice in indic_profiles and indic_profiles[voice].get("language") == "kn")
+                else getattr(settings, "SAKI_TTS_VOICE_KN", "kn_saki")
+            )
             provider = self.indic
             target_speed = speed or getattr(settings, "SAKI_TTS_SPEED_KN", 1.0)
         else:
             target_voice = voice or getattr(settings, "SAKI_TTS_VOICE_EN", self.default_voice)
             provider = self.get_active_provider()
             target_speed = speed or getattr(settings, "SAKI_TTS_SPEED_EN", self.default_speed)
+        language = resolved_lang
 
         req_id = request_id or f"tts_{int(time.time() * 1000)}"
         provider_name = provider.get_status().get('provider', 'TTS').upper()

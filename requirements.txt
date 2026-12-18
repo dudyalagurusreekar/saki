@@ -20,4 +20,5 @@ silero-vad
 soundfile
 numpy
 onnxruntime
+sherpa-onnx
 

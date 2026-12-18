@@ -17,9 +17,34 @@ export type SakiState =
   | "SPEAKING"
   | "ERROR";
 
+export interface GroundingSource {
+  title: string;
+  url: string;
+  domain: string;
+  snippet?: string;
+  source_kind?: string;
+}
+
+export interface CloudConsentChallenge {
+  consent_id: string;
+  status: string;
+  capability: string;
+  provider: string;
+  tools: string[];
+  maps_mode?: string | null;
+  reason_local_insufficient: string;
+  transmitted_payload: string;
+  excluded_data: string[];
+  explicit_location?: string | null;
+  location_permission_required?: boolean;
+  target_language?: string;
+  request_id: string;
+  conversation_id: string;
+}
+
 export interface SakiEvent {
   event_id: string;
-  event_type: "state_change" | "token" | "status" | "error" | "lifecycle";
+  event_type: "state_change" | "token" | "status" | "error" | "lifecycle" | "consent_required";
   conversation_id: string;
   request_id: string;
   state: SakiState;
@@ -27,7 +52,13 @@ export interface SakiEvent {
   activity?: string | null;
   task?: string | null;
   selected_model?: string | null;
+  mode?: string | null;
+  detected_emotion?: string | null;
+  should_switch_model?: boolean;
+  reason?: string | null;
   detected_language?: string | null;
+  output_language?: string | null;
+  pending_consent?: CloudConsentChallenge;
   memory_usage?: Record<string, unknown>;
   retrieval_status?: string | null;
   active_tool?: string | null;
@@ -157,6 +188,8 @@ export interface AppSettings {
   system_volume?: number;
   stt_model?: string;
   tts_voice?: string;
+  selected_mic_device_id?: string;
+  vad_threshold?: number;
 }
 
 export interface VoiceStatusData {
@@ -200,9 +233,20 @@ const API_ENDPOINTS = [
   "http://localhost:8000"
 ];
 
-async function fetchWithFallback(path: string, options?: RequestInit): Promise<Response> {
+const DIRECT_API_ENDPOINTS = [
+  "http://127.0.0.1:8000",
+  "http://localhost:8000",
+  ""
+];
+
+async function fetchWithFallback(
+  path: string,
+  options?: RequestInit,
+  preferDirect: boolean = false
+): Promise<Response> {
   let lastError: unknown = null;
-  for (const base of API_ENDPOINTS) {
+  const endpoints = preferDirect ? DIRECT_API_ENDPOINTS : API_ENDPOINTS;
+  for (const base of endpoints) {
     try {
       const res = await fetch(`${base}${path}`, options);
       return res;
@@ -216,11 +260,14 @@ async function fetchWithFallback(path: string, options?: RequestInit): Promise<R
   throw lastError || new Error("Failed to connect to backend server");
 }
 
+import type { AvatarBehaviorCommand, VisemeTrajectory } from "../components/avatar/types";
+
 export interface VoiceTurnResponse {
   transcript: string;
   response_text: string;
   conversation_id: string;
   request_id: string;
+  turn_id?: string;
   selected_model: string;
   task_type: string;
   conversation_mode: string;
@@ -242,8 +289,42 @@ export interface VoiceTurnResponse {
   memory_count: number;
   interrupted: boolean;
   interrupted_at_sec?: number;
+  viseme_trajectory?: VisemeTrajectory | null;
+  behavior?: AvatarBehaviorCommand | null;
   success: boolean;
   error?: string | null;
+}
+
+export async function submitCloudConsentDecision(params: {
+  consent_id: string;
+  action: "approve" | "decline";
+  conversation_id: string;
+  approved_location?: string;
+  share_location?: boolean;
+  enable_tts?: boolean;
+  voice?: string;
+  speed?: number;
+}): Promise<{
+  response: string;
+  detected_language?: string;
+  routing?: Record<string, unknown>;
+  grounding_sources?: GroundingSource[];
+  retrieved_at?: string;
+  audio_base64?: string | null;
+  has_audio?: boolean;
+} | null> {
+  try {
+    const res = await fetchWithFallback("/api/chat/cloud-consent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (err) {
+    console.error("Failed to submit cloud consent decision:", err);
+    return null;
+  }
 }
 
 export async function sendChatMessage(
@@ -251,20 +332,31 @@ export async function sendChatMessage(
   attachments: ChatAttachment[] = [],
   conversation_id: string = "default-session",
   signal?: AbortSignal,
-  language_mode: string = "AUTO"
-): Promise<{ response: string; routing?: Record<string, unknown>; error?: string } | null> {
+  language_mode: string = "AUTO",
+  turn_id?: string
+): Promise<{ response: string; routing?: Record<string, unknown>; detected_language?: string; turn_id?: string; request_id?: string; error?: string } | null> {
   try {
+    const resolvedTurnId = turn_id || `chat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const res = await fetchWithFallback("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, attachments, conversation_id, language_mode }),
+      body: JSON.stringify({
+        message,
+        attachments,
+        conversation_id,
+        language_mode,
+        turn_id: resolvedTurnId,
+      }),
       signal
     });
     if (res.ok) {
       const data = await res.json();
       return {
         response: data.response || "",
-        routing: data.routing
+        routing: data.routing,
+        detected_language: data.detected_language,
+        turn_id: data.turn_id || resolvedTurnId,
+        request_id: data.request_id || resolvedTurnId,
       };
     }
     const errText = await res.text();
@@ -282,9 +374,13 @@ export async function streamChat(
   signal?: AbortSignal,
   conversation_id?: string,
   onStateChange?: (event: SakiEvent) => void,
-  language_mode: string = "AUTO"
+  language_mode: string = "AUTO",
+  onFinalText?: (finalText: string) => void,
+  turn_id?: string,
+  onConsentRequired?: (challenge: CloudConsentChallenge) => void
 ) {
   let tokenCount = 0;
+  const resolvedTurnId = turn_id || `chat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   try {
     const res = await fetchWithFallback("/api/chat/stream", {
       method: "POST",
@@ -292,13 +388,19 @@ export async function streamChat(
         "Content-Type": "application/json",
         "Accept": "text/event-stream, text/plain, */*"
       },
-      body: JSON.stringify({ message, attachments, conversation_id, language_mode }),
+      body: JSON.stringify({
+        message,
+        attachments,
+        conversation_id,
+        language_mode,
+        turn_id: resolvedTurnId,
+      }),
       signal
-    });
+    }, true);
 
     if (!res.ok) {
       console.warn(`[streamChat] /api/chat/stream returned status ${res.status}, using REST fallback...`);
-      const fallback = await sendChatMessage(message, attachments, conversation_id, signal, language_mode);
+      const fallback = await sendChatMessage(message, attachments, conversation_id, signal, language_mode, resolvedTurnId);
       if (fallback?.response) {
         onChunk(fallback.response);
       } else {
@@ -309,7 +411,7 @@ export async function streamChat(
 
     const reader = res.body?.getReader();
     if (!reader) {
-      const fallback = await sendChatMessage(message, attachments, conversation_id, signal);
+      const fallback = await sendChatMessage(message, attachments, conversation_id, signal, language_mode, resolvedTurnId);
       if (fallback?.response) {
         onChunk(fallback.response);
       } else {
@@ -321,6 +423,7 @@ export async function streamChat(
     const decoder = new TextDecoder("utf-8");
     let done = false;
     let sseBuffer = "";
+    let currentEventType = "message";
 
     while (!done) {
       if (signal?.aborted) {
@@ -337,18 +440,29 @@ export async function streamChat(
         const lines = sseBuffer.split("\n");
         sseBuffer = lines.pop() || ""; // Keep incomplete line in buffer
 
-        let currentEventType = "message";
         for (const line of lines) {
           const trimmed = line.trim();
-          if (trimmed.startsWith("event:")) {
+          if (!trimmed) {
+            currentEventType = "message";
+          } else if (trimmed.startsWith("event:")) {
             currentEventType = trimmed.slice(6).trim();
           } else if (trimmed.startsWith("data:")) {
             const dataStr = trimmed.slice(5).trim();
             if (!dataStr) continue;
             try {
               const parsed = JSON.parse(dataStr);
-              if (parsed.event_type === "state_change" || currentEventType === "state_change") {
+              if (parsed.event_type === "consent_required" || currentEventType === "consent_required") {
+                const cObj = (parsed.pending_consent || parsed.payload) as CloudConsentChallenge | undefined;
+                if (cObj) {
+                  onConsentRequired?.(cObj);
+                }
+              } else if (parsed.event_type === "state_change" || currentEventType === "state_change") {
                 onStateChange?.(parsed as SakiEvent);
+              } else if (parsed.event_type === "text_completed" || currentEventType === "text_completed") {
+                const finalT = parsed.final_text ?? parsed.text ?? parsed.payload?.text;
+                if (typeof finalT === "string" && finalT.trim()) {
+                  onFinalText?.(finalT);
+                }
               } else if (parsed.event_type === "token" || currentEventType === "token") {
                 const chunkText = parsed.details?.chunk ?? parsed.chunk ?? "";
                 if (chunkText) {
@@ -378,8 +492,18 @@ export async function streamChat(
     // If stream completed with 0 tokens received, attempt non-streaming fallback
     if (tokenCount === 0 && !signal?.aborted) {
       console.warn("[streamChat] Stream closed with 0 tokens, falling back to non-streaming /api/chat");
-      const fallback = await sendChatMessage(message, attachments, conversation_id, signal);
+      const fallback = await sendChatMessage(message, attachments, conversation_id, signal, language_mode, `${resolvedTurnId}_fb1`);
       if (fallback?.response) {
+        onStateChange?.({
+          event_id: `fb_${Date.now()}`,
+          event_type: "state_change",
+          conversation_id: conversation_id || "default-session",
+          request_id: fallback.request_id || resolvedTurnId,
+          state: "THINKING",
+          selected_model: typeof fallback.routing?.selected_model === "string" ? fallback.routing.selected_model : undefined,
+          detected_language: fallback.detected_language,
+          timestamp: Date.now(),
+        });
         onChunk(fallback.response);
       }
     }
@@ -389,8 +513,18 @@ export async function streamChat(
     }
     console.warn("Streaming chat error, attempting REST fallback:", error);
     try {
-      const fallback = await sendChatMessage(message, attachments, conversation_id, signal);
+      const fallback = await sendChatMessage(message, attachments, conversation_id, signal, language_mode, `${resolvedTurnId}_fb2`);
       if (fallback?.response) {
+        onStateChange?.({
+          event_id: `fb_${Date.now()}`,
+          event_type: "state_change",
+          conversation_id: conversation_id || "default-session",
+          request_id: fallback.request_id || resolvedTurnId,
+          state: "THINKING",
+          selected_model: typeof fallback.routing?.selected_model === "string" ? fallback.routing.selected_model : undefined,
+          detected_language: fallback.detected_language,
+          timestamp: Date.now(),
+        });
         onChunk(fallback.response);
         return;
       }
@@ -696,21 +830,27 @@ export async function executeVoiceTurn(
   conversationId: string = "voice-session",
   voice: string = "af_heart",
   speed: number = 1.0,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  languageMode: string = "AUTO",
+  turnId?: string
 ): Promise<VoiceTurnResponse | null> {
   try {
+    const normMode = (languageMode || "AUTO").toUpperCase();
     const res = await fetchWithFallback("/api/voice/turn", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         audio_base64: audioBase64,
         conversation_id: conversationId,
+        turn_id: turnId,
         voice,
         speed,
-        play_locally: false
+        play_locally: false,
+        language: normMode === "AUTO" ? "auto" : normMode.toLowerCase(),
+        language_mode: normMode,
       }),
       signal
-    });
+    }, true);
 
     if (res.ok) {
       return (await res.json()) as VoiceTurnResponse;
@@ -810,6 +950,67 @@ export async function getSystemResources(): Promise<Record<string, unknown> | nu
     console.warn("Failed to fetch system resources:", err);
   }
   return null;
+}
+
+export async function synthesizeSpeechWithVisemes(
+  text: string,
+  voice: string = "af_heart",
+  speed: number = 1.0,
+  conversationId: string = "default-session",
+  signal?: AbortSignal,
+  language: string = "auto"
+): Promise<{ audioBase64: string; visemeTrajectory: VisemeTrajectory | null; durationSeconds: number } | null> {
+  try {
+    const res = await fetchWithFallback("/api/voice/synthesize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        voice,
+        speed,
+        conversation_id: conversationId,
+        language: language || "auto",
+      }),
+      signal,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data?.audio_base64) return null;
+    return {
+      audioBase64: data.audio_base64,
+      visemeTrajectory: data.viseme_trajectory || null,
+      durationSeconds: Number(data.duration_seconds || 0),
+    };
+  } catch (err: unknown) {
+    if (err instanceof Error && err.name === "AbortError") {
+      return null;
+    }
+    console.warn("Failed to synthesize speech with visemes:", err);
+    return null;
+  }
+}
+
+export async function triggerEnvironmentInteraction(
+  interaction: "sit_chair" | "stand_up",
+  conversationId: string = "default-session",
+  query: string = ""
+): Promise<{ ok: boolean; command?: AvatarBehaviorCommand | null; context?: Record<string, unknown> } | null> {
+  try {
+    const res = await fetchWithFallback("/api/v1/saki/behavior/interact", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        interaction,
+        conversation_id: conversationId,
+        query,
+      }),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (err) {
+    console.warn("Failed to trigger environment interaction:", err);
+    return null;
+  }
 }
 
 export async function unloadResource(componentId: string, force: boolean = false): Promise<boolean> {

@@ -201,7 +201,8 @@ class SakiModelOrchestrator:
         previous_awareness: Optional[SakiAwareness] = None,
         memory_data: Optional[Dict[str, Any]] = None,
         is_voice_mode: bool = False,
-        recent_history: Optional[List[Dict[str, Any]]] = None
+        recent_history: Optional[List[Dict[str, Any]]] = None,
+        language: str = "en",
     ) -> RoutingDecision:
         query_text = (query or "").strip()
         query_lower = query_text.lower()
@@ -450,8 +451,8 @@ class SakiModelOrchestrator:
         if (
             support_assessment.activation_level == HermesActivationLevel.MODERATE and
             not is_coding and
-            not is_conceptual and
-            support_assessment.solution_readiness < 0.60
+            not (is_conceptual and support_assessment.support_score < 0.60) and
+            support_assessment.solution_readiness < 0.70
         ):
             selected_model = settings.MODEL_HERMES
             if memory_data:
@@ -554,16 +555,17 @@ class SakiModelOrchestrator:
                 keep_loaded=False
             )
 
-        # Rank 5: Low Complexity / Simple Chat / Casual Mode (Phi-3)
+        # Rank 5: Low Complexity / Simple Chat / Positive Emotional Banter -> Casual Mode (Phi-3)
         words = re.findall(r"\b\w+\b", query_lower)
         is_greeting = query_lower in GREETING_KEYWORDS or any(query_lower.startswith(g) for g in ["hi", "hello", "hey", "good morning", "good evening", "good night", "thanks", "thank you", "byebye", "bye", "status", "ping"])
-        is_simple_banter = is_greeting or (len(words) <= 5 and not is_conceptual and not any(kw in query_lower for kw in ["approach", "architecture", "design", "think", "explain", "why", "how", "reason", "system"]))
+        is_positive_emotion = detected_emotion in ("celebrating", "happy")
+        is_simple_banter = is_greeting or is_positive_emotion or (len(words) <= 5 and not is_conceptual and not any(kw in query_lower for kw in ["approach", "architecture", "design", "think", "explain", "why", "how", "reason", "system"]))
 
-        # Model stability: if previously in thinking/builder mode and query is not simple greeting, avoid dropping to phi3
+        # Model stability: if previously in thinking/builder mode and query is not simple greeting/positive shift, avoid dropping to phi3
         if previous_model in [settings.MODEL_QWEN3, settings.MODEL_CODER] and not is_greeting and not is_simple_banter:
             is_simple_banter = False
 
-        if is_simple_banter and not memory_required and emotional_importance == "low":
+        if (is_simple_banter or is_positive_emotion) and not memory_required and emotional_importance == "low":
             selected_model = settings.MODEL_PHI3
             if memory_data:
                 selected_model = apply_learned_policies(query_text, selected_model, memory_data)

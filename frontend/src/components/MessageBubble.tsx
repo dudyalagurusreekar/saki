@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { ChatAttachment } from "../lib/api";
+import { ChatAttachment, GroundingSource } from "../lib/api";
 import { SakiTheme } from "../lib/theme";
 
 interface MessageBubbleProps {
   role: string;
   text: string;
   attachments?: ChatAttachment[];
+  groundingSources?: GroundingSource[];
+  retrievedAt?: string | null;
   theme?: SakiTheme;
   onRetry?: () => void;
 }
@@ -14,6 +16,8 @@ export default function MessageBubble({
   role, 
   text, 
   attachments = [], 
+  groundingSources = [],
+  retrievedAt = null,
   theme = "night_sky",
   onRetry 
 }: MessageBubbleProps) {
@@ -252,6 +256,33 @@ export default function MessageBubble({
         </div>
 
         {renderAttachments()}
+
+        {!isUser && groundingSources && groundingSources.length > 0 && (
+          <div className={`mt-2.5 pt-2 border-t text-[10px] space-y-1 ${isNight ? "border-cyan-500/20 text-slate-300" : "border-sky-200 text-slate-700"}`}>
+            <div className="flex items-center justify-between font-mono text-[9px] opacity-80">
+              <span>GROUNDED SOURCES ({groundingSources.length})</span>
+              {retrievedAt && <span>Retrieved: {retrievedAt}</span>}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {groundingSources.slice(0, 5).map((src, idx) => (
+                <a
+                  key={`src-${idx}`}
+                  href={src.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] transition ${
+                    isNight
+                      ? "bg-cyan-950/50 border-cyan-500/30 text-cyan-200 hover:border-cyan-400"
+                      : "bg-sky-50 border-sky-300 text-sky-900 hover:bg-sky-100"
+                  }`}
+                >
+                  <span>{src.source_kind === "maps" ? "📍" : "🔗"}</span>
+                  <span className="truncate max-w-[180px]">{src.title || src.domain}</span>
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
 
         {!isUser && onRetry && (
           <div className={`mt-2 pt-1.5 border-t flex justify-end ${isNight ? "border-cyan-500/10" : "border-sky-200/40"}`}>

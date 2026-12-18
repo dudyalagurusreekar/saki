@@ -16,6 +16,7 @@ interface MemoryData {
     decisions?: MemoryItem[];
     facts?: MemoryItem[];
     progress?: MemoryItem[];
+    patterns?: MemoryItem[];
   };
 }
 
@@ -33,7 +34,7 @@ export default function MemoryModal({
   theme = "night_sky",
 }: MemoryModalProps) {
   const isNight = theme === "night_sky";
-  const [activeTab, setActiveTab] = useState<"projects" | "preferences" | "decisions" | "facts" | "progress">("projects");
+  const [activeTab, setActiveTab] = useState<"projects" | "preferences" | "decisions" | "facts" | "progress" | "patterns">("projects");
   const [searchTerm, setSearchTerm] = useState("");
 
   if (!isOpen) return null;
@@ -47,6 +48,7 @@ export default function MemoryModal({
       case "decisions": return categorized.decisions || [];
       case "facts": return categorized.facts || [];
       case "progress": return categorized.progress || [];
+      case "patterns": return categorized.patterns || [];
       default: return [];
     }
   };
@@ -56,18 +58,19 @@ export default function MemoryModal({
     ? rawItems.filter((it) => (it.content || "").toLowerCase().includes(searchTerm.toLowerCase()))
     : rawItems;
 
-  const tabs: Array<{ id: "projects" | "preferences" | "decisions" | "facts" | "progress"; label: string; icon: string }> = [
+  const tabs: Array<{ id: "projects" | "preferences" | "decisions" | "facts" | "progress" | "patterns"; label: string; icon: string }> = [
     { id: "projects", label: "Projects", icon: "📁" },
     { id: "preferences", label: "Preferences", icon: "⚙️" },
     { id: "decisions", label: "Decisions", icon: "💡" },
     { id: "facts", label: "Facts", icon: "📌" },
     { id: "progress", label: "Progress", icon: "📈" },
+    { id: "patterns", label: "Patterns", icon: "🔁" },
   ];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-fade-in select-none">
       <div 
-        className={`w-full max-w-xl rounded-2xl p-5 shadow-2xl border hud-panel-glow flex flex-col max-h-[85vh] hud-corner-bracket transition-colors duration-300 ${
+        className={`w-full max-w-2xl rounded-2xl p-5 shadow-2xl border hud-panel-glow flex flex-col max-h-[85vh] hud-corner-bracket transition-colors duration-300 ${
           isNight ? "text-slate-100" : "text-slate-900"
         }`}
         data-theme={theme}
@@ -116,7 +119,7 @@ export default function MemoryModal({
         </div>
 
         {/* Tabs */}
-        <div className={`flex gap-1.5 overflow-x-auto pb-2 border-b ${isNight ? "border-cyan-500/15" : "border-sky-200/60"}`}>
+        <div className={`flex flex-wrap gap-1.5 pb-2.5 border-b ${isNight ? "border-cyan-500/15" : "border-sky-200/60"}`}>
           {tabs.map((tab) => {
             const isActive = activeTab === tab.id;
             const count = (categorized[tab.id] || []).length;
@@ -159,7 +162,7 @@ export default function MemoryModal({
                   </span>
                   {it.importance !== undefined && (
                     <span className={`text-[9px] font-mono ${isNight ? "text-slate-400" : "text-slate-500"}`}>
-                      IMP: {Math.round(it.importance * 100)}%
+                      IMP: {it.importance <= 1 ? `${Math.round(it.importance * 100)}%` : `${it.importance}/10`}
                     </span>
                   )}
                 </div>

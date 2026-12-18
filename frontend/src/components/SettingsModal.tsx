@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { AppSettings, SakiState } from "../lib/api";
 import { SakiTheme } from "../lib/theme";
+import { AudioRecorder } from "./core/engine/AudioRecorder";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -18,20 +19,82 @@ export default function SettingsModal({
   onPreviewState
 }: SettingsModalProps) {
   const [localSettings, setLocalSettings] = useState<AppSettings>(settings);
+  const [availableMics, setAvailableMics] = useState<Array<{ deviceId: string; label: string; isDefault: boolean }>>([]);
+  const [isTestingMic, setIsTestingMic] = useState(false);
+  const [testMicLevel, setTestMicLevel] = useState(0);
+  const testRecorderRef = useRef<AudioRecorder | null>(null);
+
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
+  if (isOpen !== prevIsOpen) {
+    setPrevIsOpen(isOpen);
+    if (isOpen) {
+      setLocalSettings(settings);
+    } else {
+      setIsTestingMic(false);
+      setTestMicLevel(0);
+    }
+  }
+
+  // Query mics on open; cleanup on close
+  useEffect(() => {
+    if (isOpen) {
+      AudioRecorder.getAvailableMicrophones().then((mics) => {
+        setAvailableMics(mics);
+      });
+    } else {
+      if (testRecorderRef.current) {
+        testRecorderRef.current.cleanup();
+        testRecorderRef.current = null;
+      }
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const isNight = (localSettings.theme ?? "night_sky") === "night_sky";
 
   const handleSave = () => {
+    if (testRecorderRef.current) {
+      testRecorderRef.current.cleanup();
+      testRecorderRef.current = null;
+    }
     onUpdateSettings(localSettings);
     onClose();
   };
 
   const handleSelectTheme = (t: SakiTheme) => {
     setLocalSettings((prev) => ({ ...prev, theme: t }));
-    // Also propagate immediately to give instant visual feedback
     onUpdateSettings({ theme: t });
+  };
+
+  const handleToggleTestMic = async () => {
+    if (isTestingMic) {
+      if (testRecorderRef.current) {
+        testRecorderRef.current.cleanup();
+        testRecorderRef.current = null;
+      }
+      setIsTestingMic(false);
+      setTestMicLevel(0);
+      return;
+    }
+
+    try {
+      setIsTestingMic(true);
+      const rec = new AudioRecorder({
+        deviceId: localSettings.selected_mic_device_id,
+        enableAutoSubmit: false,
+        onVolumeChange: (vol) => setTestMicLevel(vol),
+        onError: () => {
+          setIsTestingMic(false);
+          setTestMicLevel(0);
+        }
+      });
+      testRecorderRef.current = rec;
+      await rec.start();
+    } catch {
+      setIsTestingMic(false);
+      setTestMicLevel(0);
+    }
   };
 
   return (
@@ -56,7 +119,7 @@ export default function SettingsModal({
                 <span className="inline-block w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_6px_#38bdf8]" />
               </div>
               <p className={`text-[10px] font-mono ${isNight ? "text-slate-400" : "text-slate-600"}`}>
-                Workstation &amp; Atmosphere Parameters
+                Workstation &amp; Voice Parameters
               </p>
             </div>
           </div>
@@ -73,7 +136,7 @@ export default function SettingsModal({
         {/* Settings Body */}
         <div className="flex-1 overflow-y-auto py-4 space-y-4 pr-1 text-xs">
           
-          {/* 1. Visual Environment Theme Selector (Sprint 13) */}
+          {/* 1. Visual Environment Theme Selector */}
           <div className="p-3.5 rounded-xl hud-card border space-y-2.5">
             <div className="flex justify-between items-center">
               <span className="hud-label">Atmospheric Environment</span>
@@ -83,7 +146,6 @@ export default function SettingsModal({
             </div>
             
             <div className="grid grid-cols-2 gap-2.5 pt-1">
-              {/* Clear Sky Option */}
               <button
                 type="button"
                 onClick={() => handleSelectTheme("clear_sky")}
@@ -113,7 +175,6 @@ export default function SettingsModal({
                 </div>
               </button>
 
-              {/* Night Sky Option */}
               <button
                 type="button"
                 onClick={() => handleSelectTheme("night_sky")}
@@ -145,7 +206,101 @@ export default function SettingsModal({
             </div>
           </div>
 
-          {/* 2. Audio Sensitivity & Voice Engine */}
+          {/* 2. Microphone & Voice Input Device (Phase 4.0 Remediation) */}
+          <div className="p-3.5 rounded-xl hud-card border space-y-3">
+            <div className="flex justify-between items-center">
+              <span className="hud-label">Microphone &amp; Voice Input</span>
+              <span className={`text-[10px] font-mono font-bold ${isNight ? "text-emerald-400" : "text-emerald-700"}`}>
+                ● HARDWARE VAD
+              </span>
+            </div>
+
+            {/* Input Device Dropdown */}
+            <div className="space-y-1">
+              <label className={`text-[11px] font-mono block ${isNight ? "text-slate-300" : "text-slate-700"}`}>
+                Audio Input Device
+              </label>
+              <select
+                value={localSettings.selected_mic_device_id || "default"}
+                onChange={(e) => setLocalSettings((prev) => ({ ...prev, selected_mic_device_id: e.target.value }))}
+                className={`w-full p-2 rounded-lg border text-xs font-mono transition outline-none ${
+                  isNight
+                    ? "bg-slate-900/90 border-cyan-500/30 text-cyan-200 focus:border-cyan-400"
+                    : "bg-white border-sky-300 text-sky-900 focus:border-sky-500"
+                }`}
+              >
+                <option value="default">Default System Microphone</option>
+                {availableMics.map((mic) => (
+                  <option key={mic.deviceId} value={mic.deviceId}>
+                    {mic.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* VAD Sensitivity Threshold Slider */}
+            <div className="space-y-1.5 pt-1">
+              <div className="flex justify-between text-[11px] font-mono">
+                <span className={isNight ? "text-slate-300" : "text-slate-700"}>Speech Sensitivity (RMS Threshold)</span>
+                <span className={`font-bold ${isNight ? "text-cyan-300" : "text-sky-700"}`}>
+                  {(localSettings.vad_threshold ?? 0.006).toFixed(4)}
+                </span>
+              </div>
+              <input
+                type="range"
+                min="0.002"
+                max="0.025"
+                step="0.001"
+                value={localSettings.vad_threshold ?? 0.006}
+                onChange={(e) => setLocalSettings((prev) => ({ ...prev, vad_threshold: parseFloat(e.target.value) }))}
+                className="w-full h-1.5 rounded-lg cursor-pointer accent-cyan-500 bg-slate-700/50"
+              />
+              <div className={`flex justify-between text-[9px] font-mono ${isNight ? "text-slate-400" : "text-slate-500"}`}>
+                <span>0.002 (Whisper / Sensitive)</span>
+                <span>0.006 (Default Recommended)</span>
+                <span>0.025 (Noisy Room)</span>
+              </div>
+            </div>
+
+            {/* Live Microphone Volume Meter & Test Button */}
+            <div className="pt-2 border-t border-cyan-500/10 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className={`text-[11px] font-mono ${isNight ? "text-slate-300" : "text-slate-700"}`}>
+                  Live Input Level:
+                </span>
+                <button
+                  type="button"
+                  onClick={handleToggleTestMic}
+                  className={`px-2.5 py-1 rounded-lg border text-[10px] font-mono font-bold transition flex items-center gap-1.5 ${
+                    isTestingMic
+                      ? "bg-rose-950/80 border-rose-500/70 text-rose-300 animate-pulse"
+                      : isNight
+                      ? "bg-cyan-950/50 border-cyan-500/40 text-cyan-300 hover:bg-cyan-900/60"
+                      : "bg-sky-100 border-sky-400 text-sky-800 hover:bg-sky-200"
+                  }`}
+                >
+                  <span>{isTestingMic ? "⏹️ Stop Test" : "🎙️ Test Mic"}</span>
+                </button>
+              </div>
+
+              {/* Volume Level Bar */}
+              <div className="w-full h-2 rounded-full bg-slate-800/80 overflow-hidden p-0.5 border border-cyan-500/20">
+                <div 
+                  className={`h-full rounded-full transition-all duration-75 ${
+                    testMicLevel > 0.006 
+                      ? "bg-gradient-to-r from-teal-400 to-emerald-400 shadow-[0_0_8px_#34d399]" 
+                      : "bg-slate-600"
+                  }`}
+                  style={{ width: `${Math.min(100, Math.round(testMicLevel * 250))}%` }}
+                />
+              </div>
+              <p className={`text-[9px] font-mono ${isNight ? "text-slate-500" : "text-slate-600"}`}>
+                Push-to-Talk shortcut: Hold <strong>Spacebar</strong> in workspace to speak, release to send.
+              </p>
+            </div>
+          </div>
+
+          {/* 3. Audio Sensitivity & Voice Engine */}
           <div className="p-3.5 rounded-xl hud-card border space-y-2.5">
             <div className="flex justify-between items-center">
               <span className="hud-label">Audio-Reactive Core Sensitivity</span>
@@ -169,11 +324,10 @@ export default function SettingsModal({
             </div>
           </div>
 
-          {/* 3. Saki Core Engine Visual Settings */}
+          {/* 4. Saki Core Engine Visual Settings */}
           <div className="p-3.5 rounded-xl hud-card border space-y-3">
             <span className="hud-label">Saki Core Visual Engine</span>
             
-            {/* Quality Preset */}
             <div className="space-y-1.5">
               <div className="flex justify-between text-[11px] font-mono">
                 <span className={isNight ? "text-slate-300" : "text-slate-700"}>Rendering Quality</span>
@@ -203,7 +357,6 @@ export default function SettingsModal({
               </div>
             </div>
 
-            {/* Core Opacity Slider */}
             <div className="space-y-1">
               <div className="flex justify-between text-[11px] font-mono">
                 <span className={isNight ? "text-slate-300" : "text-slate-700"}>Core Centerstage Opacity</span>
@@ -222,7 +375,6 @@ export default function SettingsModal({
               />
             </div>
 
-            {/* HUD Telemetry Toggle */}
             <div className="flex items-center justify-between pt-1">
               <span className={`text-[11px] font-mono ${isNight ? "text-slate-300" : "text-slate-700"}`}>
                 Show HUD Telemetry Glyphs
@@ -235,7 +387,6 @@ export default function SettingsModal({
               />
             </div>
 
-            {/* Reduced Animation Toggle */}
             <div className="flex items-center justify-between pt-1 border-t border-cyan-500/10">
               <span className={`text-[11px] font-mono ${isNight ? "text-slate-300" : "text-slate-700"}`}>
                 Reduced Motion Mode
@@ -248,7 +399,6 @@ export default function SettingsModal({
               />
             </div>
 
-            {/* Live State Transition Tester */}
             {onPreviewState && (
               <div className="space-y-1.5 pt-2 border-t border-cyan-500/15">
                 <div className="flex justify-between text-[11px] font-mono">
@@ -276,7 +426,7 @@ export default function SettingsModal({
             )}
           </div>
 
-          {/* 4. Personality Modulation */}
+          {/* 5. Personality Modulation */}
           <div className="p-3.5 rounded-xl hud-card border space-y-2.5">
             <span className="hud-label">Companion Modulation</span>
             <div className="space-y-1 font-mono">

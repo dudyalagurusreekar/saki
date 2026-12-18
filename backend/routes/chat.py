@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse, JSONResponse
 from backend.models.schemas import (
     ChatRequest,
     ChatResponse,
+    CloudConsentActionRequest,
     ResponsePlanSchema,
     EvaluationResultSchema,
     SakiAwarenessSchema,
@@ -380,7 +381,7 @@ class ChatPipelineResult:
         'adaptive_intel_res', 'wf_telemetry', 'user_input', 'attachments',
         'request_id', 'detected_language', 'pipeline_events', 'visual_analysis',
         'english_input', 'target_language', 'input_translated', 'lang_label',
-        'language_mode'
+        'language_mode', 'user_id', 'is_canary'
     ]
     def __init__(self):
         for attr in self.__slots__:
@@ -403,6 +404,8 @@ def _execute_chat_pipeline(req: ChatRequest) -> ChatPipelineResult:
     result.user_input = user_input
     result.conv_id = conv_id
     result.request_id = request_id
+    result.user_id = getattr(req, "user_id", "") or ""
+    result.is_canary = getattr(req, "is_canary", False) or conv_id.startswith(tuple(settings.CANARY_SESSION_PREFIXES))
     result.attachments = req.attachments
     pipeline_events: List[SakiEvent] = []
     result.pipeline_events = pipeline_events
@@ -751,12 +754,17 @@ def _execute_chat_pipeline(req: ChatRequest) -> ChatPipelineResult:
     )
     result.plan = plan
 
-    memory_context = build_smart_memory_context(
+    from backend.services.memory.canary_service import canary_memory_manager
+    memory_context, mem_routing_info = canary_memory_manager.retrieve_context(
         memory=memory,
         query=english_input,
         limit=settings.MEMORY_CONTEXT_LIMIT,
         active_mode=decision.conversation_mode,
-        active_project=decision.awareness.current_project if decision.awareness else None
+        active_project=decision.awareness.current_project if decision.awareness else None,
+        conversation_id=conv_id,
+        is_canary_flag=result.is_canary,
+        cloud_safe_only=False,
+        user_id=result.user_id
     )
 
     generation_language = (
@@ -798,291 +806,18 @@ def _execute_chat_pipeline(req: ChatRequest) -> ChatPipelineResult:
 # -------------------------
 @router.post("/chat/stream")
 def chat_stream(req: ChatRequest):
-    p = _execute_chat_pipeline(req)
+    """
+    Unified Streaming Chat Endpoint.
+    Delegates stream execution to UnifiedTurnPipeline, emitting versioned
+    ConversationEvents (with backward-compatible SSE serialization for UI consumers)
+    and invoking BehaviorPlanner on every stream turn.
+    """
+    from backend.services.conversation import unified_turn_pipeline, chat_request_to_turn_request
+    turn_req = chat_request_to_turn_request(req)
 
     def generate():
-        # 1. Yield all preceding pipeline setup events
-        for evt in p.pipeline_events:
-            yield evt.to_sse()
-
-        action = p.decision.action_decision if p.decision else None
-        requires_web = bool(action and getattr(action, "requires_world_access", False))
-        freshness = getattr(action, "freshness_requirement", "STABLE") if action else "STABLE"
-        is_cef = (
-            freshness == "CURRENT_EXTERNAL_FACT" or
-            getattr(action, "query_intent", "") == "current_external_fact"
-        )
-        is_insufficient = requires_web and (
-            not p.evidence_items or 
-            not p.evidence_package or 
-            getattr(p.evidence_package, "evidence_status", "") == "INSUFFICIENT"
-        )
-
-        # CURRENT_EXTERNAL_FACT Gate: If normal web search failed for a current fact query,
-        # escalate to Gemini immediately rather than streaming hallucinated static knowledge.
-        if (is_cef or (requires_web and is_insufficient)):
-            from backend.services.gemini_escalation import GeminiEscalationEngine
-            already_attempted = getattr(req, "gemini_final_escalation_attempted", False)
-            if not already_attempted and is_insufficient:
-                e_esc = event_manager.transition(
-                    conversation_id=p.conv_id,
-                    request_id=p.request_id,
-                    new_state=SakiState.SEARCHING,
-                    activity="Escalating query to Gemini Grounded Search",
-                    selected_model="gemini-2.5-flash",
-                    active_tool="GEMINI_ESCALATION",
-                    capability="WORLD_ACCESS"
-                )
-                yield e_esc.to_sse()
-
-                gemini_text, esc_status, esc_latency = GeminiEscalationEngine.escalate_to_gemini(
-                    user_query=p.user_input,
-                    timeout=15.0
-                )
-                if gemini_text and len(gemini_text.strip()) > 10:
-                    final_response = gemini_text.strip()
-                else:
-                    final_response = "I'm sorry, but I wasn't able to retrieve verified current information to answer your question right now."
-
-                # Stable core flow: answer arrives in English → translate to user's language
-                if getattr(settings, "ENABLE_TRANSLATION", True) and (p.target_language or "en") != "en":
-                    final_response = translation_service.from_english(final_response, p.target_language)
-                
-                ft_ms = event_manager.record_first_token(p.request_id)
-                e_spk = event_manager.transition(
-                    conversation_id=p.conv_id,
-                    request_id=p.request_id,
-                    new_state=SakiState.SPEAKING,
-                    activity="Streaming verified escalation response",
-                    selected_model="gemini-2.5-flash"
-                )
-                yield e_spk.to_sse()
-
-                tok_evt = SakiEvent(
-                    event_type=SakiEventType.TOKEN,
-                    conversation_id=p.conv_id,
-                    request_id=p.request_id,
-                    state=SakiState.SPEAKING,
-                    selected_model="gemini-2.5-flash",
-                    details={"chunk": final_response}
-                )
-                yield tok_evt.to_sse()
-
-                awareness_dict = p.decision.awareness.dict() if p.decision.awareness else None
-                update_memory(p.memory, p.user_input, final_response, awareness_dict=awareness_dict)
-                append_message_to_conversation(p.conv_id, p.user_input, final_response, p.attachments)
-
-                e_idle = event_manager.transition(
-                    conversation_id=p.conv_id,
-                    request_id=p.request_id,
-                    new_state=SakiState.IDLE,
-                    activity="Ready for next turn"
-                )
-                yield e_idle.to_sse()
-                return
-
-        # Stable core flow control: when the user's language is non-English,
-        # stream silently into a buffer; the finished English answer is
-        # evaluated, translated to the user's language, then emitted.
-        target_lang = p.target_language or "en"
-        translate_out = bool(
-            getattr(settings, "ENABLE_TRANSLATION", True)
-            and target_lang != "en"
-            and p.input_translated
-        )
-
-        full_response = ""
-        prefix_buffer = ""
-        prefix_checked = False
-        speaking_emitted = False
-
-        try:
-            for chunk in stream_model(
-                p.prompt,
-                model=p.selected_model,
-                keep_alive=settings.MODEL_KEEP_ALIVE_SESSION,
-                images=p.image_paths if (p.image_paths and p.selected_model == settings.MODEL_GEMMA) else None
-            ):
-                full_response += chunk
-
-                if not speaking_emitted:
-                    event_manager.record_first_token(p.request_id)
-                    e_spk = event_manager.transition(
-                        conversation_id=p.conv_id,
-                        request_id=p.request_id,
-                        new_state=SakiState.SPEAKING,
-                        activity=(
-                            f"Generating response via {p.selected_model} (will translate to {p.lang_label or target_lang})"
-                            if translate_out else f"Streaming response from {p.selected_model}"
-                        ),
-                        selected_model=p.selected_model
-                    )
-                    yield e_spk.to_sse()
-                    speaking_emitted = True
-
-                if translate_out:
-                    continue  # buffer English output; translated text is emitted below
-
-                if not prefix_checked:
-                    prefix_buffer += chunk
-                    if len(prefix_buffer) > 20 or "\n" in prefix_buffer or " " in prefix_buffer:
-                        cleaned_buffer = re.sub(r"^(?:saki|assistant|ai|\[saki\]|\[assistant\])\s*[-:：]?\s*", "", prefix_buffer, flags=re.IGNORECASE)
-                        prefix_checked = True
-                        if cleaned_buffer:
-                            tok_evt = SakiEvent(
-                                event_type=SakiEventType.TOKEN,
-                                conversation_id=p.conv_id,
-                                request_id=p.request_id,
-                                state=SakiState.SPEAKING,
-                                selected_model=p.selected_model,
-                                details={"chunk": cleaned_buffer}
-                            )
-                            yield tok_evt.to_sse()
-                else:
-                    tok_evt = SakiEvent(
-                        event_type=SakiEventType.TOKEN,
-                        conversation_id=p.conv_id,
-                        request_id=p.request_id,
-                        state=SakiState.SPEAKING,
-                        selected_model=p.selected_model,
-                        details={"chunk": chunk}
-                    )
-                    yield tok_evt.to_sse()
-
-            if not prefix_checked and prefix_buffer and not translate_out:
-                cleaned_buffer = re.sub(r"^(?:saki|assistant|ai|\[saki\]|\[assistant\])\s*[-:：]?\s*", "", prefix_buffer, flags=re.IGNORECASE)
-                if cleaned_buffer:
-                    tok_evt = SakiEvent(
-                        event_type=SakiEventType.TOKEN,
-                        conversation_id=p.conv_id,
-                        request_id=p.request_id,
-                        state=SakiState.SPEAKING,
-                        selected_model=p.selected_model,
-                        details={"chunk": cleaned_buffer}
-                    )
-                    yield tok_evt.to_sse()
-
-            eval_result = evaluate_response(
-                full_response,
-                plan=p.plan,
-                mode=p.decision.conversation_mode,
-                evidence_items=p.evidence_items,
-                evidence_package=p.evidence_package,
-                action_decision=p.decision.action_decision if p.decision else None,
-                user_query=p.user_input
-            )
-            cleaned_response = eval_result.repaired_text
-
-            # STABLE CORE FLOW: translate the finished English answer back
-            # into the user's spoken language before display, memory, and TTS.
-            final_text = cleaned_response
-            if translate_out and cleaned_response and full_response.strip():
-                e_tr_out = event_manager.transition(
-                    conversation_id=p.conv_id,
-                    request_id=p.request_id,
-                    new_state=SakiState.QUALITY_CHECK,
-                    activity=f"Translating response to {p.lang_label or target_lang}",
-                    selected_model=p.selected_model,
-                    detected_language=target_lang,
-                    details={"translation_direction": "output_to_user_language"}
-                )
-                yield e_tr_out.to_sse()
-
-                final_text = translation_service.from_english(cleaned_response, target_lang)
-
-                # Emit the translated answer as natural token chunks
-                pieces = re.findall(r"\S+\s*", final_text)
-                out_buffer = ""
-                for piece in pieces:
-                    out_buffer += piece
-                    if len(out_buffer) >= 80:
-                        tok_evt = SakiEvent(
-                            event_type=SakiEventType.TOKEN,
-                            conversation_id=p.conv_id,
-                            request_id=p.request_id,
-                            state=SakiState.SPEAKING,
-                            selected_model=p.selected_model,
-                            details={"chunk": out_buffer}
-                        )
-                        yield tok_evt.to_sse()
-                        out_buffer = ""
-                if out_buffer:
-                    tok_evt = SakiEvent(
-                        event_type=SakiEventType.TOKEN,
-                        conversation_id=p.conv_id,
-                        request_id=p.request_id,
-                        state=SakiState.SPEAKING,
-                        selected_model=p.selected_model,
-                        details={"chunk": out_buffer}
-                    )
-                    yield tok_evt.to_sse()
-
-            awareness_dict = p.decision.awareness.dict() if p.decision.awareness else None
-            update_memory(p.memory, p.user_input, final_text, awareness_dict=awareness_dict)
-            append_message_to_conversation(p.conv_id, p.user_input, final_text, p.attachments)
-
-            if getattr(req, "enable_tts", False) and tts_service.enabled:
-                try:
-                    # Language-aware voice selection (mirrors brain engine)
-                    if target_lang == "te":
-                        tts_voice = getattr(req, "voice", None) or getattr(settings, "SAKI_TTS_VOICE_TE", "te_saki")
-                    elif target_lang == "kn":
-                        tts_voice = getattr(req, "voice", None) or getattr(settings, "SAKI_TTS_VOICE_KN", "kn_saki")
-                    else:
-                        tts_voice = getattr(req, "voice", None) or getattr(settings, "SAKI_TTS_VOICE_EN", tts_service.default_voice)
-
-                    tts_res = tts_service.synthesize_response(
-                        text=normalize_text_for_speech(final_text),
-                        voice=tts_voice,
-                        speed=getattr(req, "speed", None) or tts_service.default_speed,
-                        conversation_id=p.conv_id,
-                        request_id=p.request_id,
-                        language=target_lang
-                    )
-                    import base64
-                    b64_audio = base64.b64encode(tts_res.audio_bytes).decode('utf-8')
-                    audio_payload = tts_res.to_dict()
-                    audio_payload["audio_base64"] = f"data:audio/wav;base64,{b64_audio}"
-
-                    tts_evt = SakiEvent(
-                        event_type=SakiEventType.STATUS,
-                        conversation_id=p.conv_id,
-                        request_id=p.request_id,
-                        state=SakiState.SPEAKING,
-                        activity="TTS audio synthesis ready",
-                        active_tool=f"{tts_res.provider.upper()}_TTS",
-                        capability="VOICE_SYNTHESIS",
-                        detected_language=target_lang,
-                        details={"tts_audio": audio_payload}
-                    )
-                    yield tts_evt.to_sse()
-                except Exception as tts_err:
-                    print(f"[TTS Stream Synthesis Non-Fatal Error]: {tts_err}")
-
-            e_idle = event_manager.transition(
-                conversation_id=p.conv_id,
-                request_id=p.request_id,
-                new_state=SakiState.IDLE,
-                activity="Ready for next turn",
-                details={"total_chars": len(final_text)}
-            )
-            yield e_idle.to_sse()
-
-        except Exception as e:
-            e_err = event_manager.transition(
-                conversation_id=p.conv_id,
-                request_id=p.request_id,
-                new_state=SakiState.ERROR,
-                activity="Streaming execution error",
-                error=str(e)
-            )
-            yield e_err.to_sse()
-            event_manager.transition(
-                conversation_id=p.conv_id,
-                request_id=p.request_id,
-                new_state=SakiState.IDLE,
-                activity="Reset to idle after error"
-            )
+        for event in unified_turn_pipeline.execute_stream(turn_req):
+            yield event.to_sse()
 
     return StreamingResponse(generate(), media_type="text/event-stream")
 
@@ -1093,10 +828,116 @@ def chat_stream(req: ChatRequest):
 def chat(req: ChatRequest):
     """
     Unified Chat Endpoint.
-    Delegates all turns to the central Unified Saki Brain Engine.
+    Delegates all turns to the authoritative UnifiedTurnPipeline.
     """
-    from backend.services.brain_engine import brain_engine
-    return brain_engine.execute_turn(req)
+    from backend.services.conversation import (
+        unified_turn_pipeline,
+        chat_request_to_turn_request,
+        turn_result_to_chat_response
+    )
+    turn_req = chat_request_to_turn_request(req)
+    result = unified_turn_pipeline.execute_sync(turn_req)
+    return turn_result_to_chat_response(result)
+
+
+@router.post("/chat/cloud-consent", response_model=ChatResponse)
+def resolve_cloud_consent(req: CloudConsentActionRequest):
+    """
+    Explicit Cloud Consent Callback Endpoint (Approve or Decline).
+    Validates user choice on a pending CloudConsentChallenge before invoking Gemini Grounding.
+    """
+    from fastapi import HTTPException
+    from backend.services.cloud_consent_gate import cloud_consent_manager
+    from backend.services.gemini_cloud_gateway import GeminiCloudGateway
+    from backend.services.conversation.persistence import append_message_to_conversation
+    from backend.services.tts_service import tts_service
+    from backend.core.config import settings
+    import base64
+
+    parsed = req
+
+    rec = cloud_consent_manager.get(parsed.consent_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Pending cloud consent request not found or expired.")
+
+    action_norm = (parsed.action or "").lower().strip()
+    out_lang = rec.target_language or "en"
+    voice_target = (
+        getattr(settings, "SAKI_TTS_VOICE_TE", "te_saki")
+        if out_lang == "te"
+        else getattr(settings, "SAKI_TTS_VOICE_KN", "kn_saki")
+        if out_lang == "kn"
+        else (parsed.voice or "af_heart")
+    )
+
+    if action_norm == "decline":
+        cloud_consent_manager.decline(rec.consent_id)
+        answer_txt = cloud_consent_manager.declined_local_message(rec)
+        model_tag = "privacy_consent_gate"
+        sources_payload = None
+        retrieved_str = None
+    elif action_norm == "approve":
+        cloud_consent_manager.approve(
+            rec.consent_id,
+            approved_location=parsed.approved_location,
+            share_location=parsed.share_location,
+        )
+        g_res = GeminiCloudGateway.execute_approved(rec)
+        answer_txt = g_res.answer_text
+        model_tag = f"gemini:{g_res.model}"
+        sources_payload = [s.model_dump() for s in g_res.sources]
+        retrieved_str = g_res.retrieved_at_ist
+        if g_res.success and answer_txt.strip():
+            append_message_to_conversation(
+                conv_id=parsed.conversation_id or rec.conversation_id,
+                user_msg=rec.transmitted_payload,
+                assistant_msg=answer_txt,
+            )
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported consent action. Expected 'approve' or 'decline'.")
+
+    has_audio = False
+    audio_b64 = None
+    tts_tel = None
+    if parsed.enable_tts and answer_txt.strip():
+        try:
+            t_res = tts_service.synthesize_response(
+                text=answer_txt,
+                voice=voice_target,
+                speed=parsed.speed or 1.0,
+                conversation_id=parsed.conversation_id or rec.conversation_id,
+                request_id=rec.request_id,
+                language=out_lang,
+            )
+            if t_res:
+                tts_tel = {
+                    "latency_ms": round(float(getattr(t_res, "latency_ms", 0.0) or 0.0), 2),
+                    "duration_seconds": round(float(getattr(t_res, "duration_seconds", 0.0) or 0.0), 2),
+                    "voice": getattr(t_res, "voice", None) or voice_target,
+                    "provider": getattr(t_res, "provider", "kokoro"),
+                }
+                if t_res.audio_bytes:
+                    has_audio = True
+                    audio_b64 = base64.b64encode(t_res.audio_bytes).decode("utf-8")
+        except Exception:
+            pass
+
+    return ChatResponse(
+        response=answer_txt,
+        intent=rec.capability.lower(),
+        mode="grounded" if action_norm == "approve" else "consent_declined",
+        routing={"selected_model": model_tag, "provider": "gemini" if action_norm == "approve" else "local"},
+        has_audio=has_audio,
+        audio_base64=audio_b64,
+        tts_telemetry=tts_tel,
+        turn_id=rec.request_id,
+        request_id=rec.request_id,
+        conversation_id=parsed.conversation_id or rec.conversation_id,
+        detected_language=out_lang,
+        grounding_sources=sources_payload,
+        retrieved_at=retrieved_str,
+        final_state="COMPLETED",
+    )
 
 
 
